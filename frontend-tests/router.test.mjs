@@ -40,7 +40,7 @@ test("compilePattern ignores query strings", () => {
 });
 
 test("matchRoute finds known routes", () => {
-  const names = ["home", "login", "register", "settings", "new-article", "article", "profile", "favorites"];
+  const names = ["home", "login", "register", "settings", "new-article", "article", "profile", "profile-favorites"];
   const probes = {
     "home": "#/",
     "login": "#/login",
@@ -49,7 +49,7 @@ test("matchRoute finds known routes", () => {
     "new-article": "#/editor",
     "article": "#/article/some-slug",
     "profile": "#/profile/maria",
-    "favorites": "#/profile/maria/favorites",
+    "profile-favorites": "#/profile/maria/favorites",
   };
   for (const [name, hash] of Object.entries(probes)) {
     assert.ok(names.includes(name));

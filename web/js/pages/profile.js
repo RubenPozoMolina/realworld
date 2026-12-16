@@ -13,7 +13,9 @@ const PAGE_SIZE = 10;
 
 export async function render(container, params) {
   const username = params.username;
-  const showFavorites = !params.favorites && location.hash.includes("/favorites");
+  // The router passes name "profile-favorites" for the favorites tab; the
+  // params object itself has no `favorites` key, so detect via the hash.
+  const showFavorites = location.hash.includes("/favorites");
   mount(container, [h("div", { class: "loading-state", text: "Loading profile…" })]);
 
   let profile;

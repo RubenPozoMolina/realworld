@@ -13,7 +13,7 @@ const ROUTES = [
   { pattern: "#/editor/:slug", name: "edit-article", load: () => import("./pages/editor.js") },
   { pattern: "#/article/:slug", name: "article", load: () => import("./pages/article.js") },
   { pattern: "#/profile/:username", name: "profile", load: () => import("./pages/profile.js") },
-  { pattern: "#/profile/:username/favorites", name: "favorites", load: () => import("./pages/profile.js") },
+  { pattern: "#/profile/:username/favorites", name: "profile-favorites", load: () => import("./pages/profile.js") },
 ];
 
 /**
