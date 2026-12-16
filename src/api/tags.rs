@@ -23,6 +23,6 @@ pub fn list(context: &Context) -> Result<ApiResponse> {
         tags.push(row.get::<_, String>(0)?);
     }
     Ok(ApiResponse::json(serde_json::Value::Array(
-        tags.into_iter().map(serde_json::Value::String).collect()
+        tags.into_iter().map(serde_json::Value::String).collect(),
     )))
 }
