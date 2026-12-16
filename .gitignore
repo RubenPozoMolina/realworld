@@ -1,0 +1,12 @@
+# Rust build output
+/target
+
+# Local environment overrides (never commit a real secret)
+.env
+
+# Editors and OS noise
+*.swp
+.DS_Store
+
+# Node test cache (frontend tests use only the built-in node:test runner)
+node_modules/

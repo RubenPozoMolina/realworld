@@ -1,0 +1,43 @@
+name: realworld
+
+services:
+  conduit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: realworld-conduit:latest
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8000
+      DATABASE_PATH: /app/data/realworld.db
+      REALWORLD_SEED: ${REALWORLD_SEED:-true}
+      RUST_LOG: ${RUST_LOG:-info}
+    ports:
+      - "${PORT:-8000}:8000"
+    volumes:
+      - conduit-data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    # Note: `no-new-privileges` is intentionally omitted — combined with the
+    # image's USER directive it prevents exec in some Docker/containerd
+    # versions. The container already runs as the non-root `conduit` user
+    # with all capabilities dropped and a read-only root filesystem.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/api/health"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 512M
+
+volumes:
+  conduit-data:
