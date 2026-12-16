@@ -37,6 +37,8 @@ const EMBEDDED: &[(&str, &[u8])] = &[
     ("/js/session.js", include_bytes!("../web/js/session.js")),
     ("/js/dom.js", include_bytes!("../web/js/dom.js")),
     ("/js/markdown.js", include_bytes!("../web/js/markdown.js")),
+    ("/js/icons.js", include_bytes!("../web/js/icons.js")),
+    ("/js/dialog.js", include_bytes!("../web/js/dialog.js")),
     (
         "/js/validation.js",
         include_bytes!("../web/js/validation.js"),
@@ -165,7 +167,7 @@ impl Asset {
 /// never serve dotfiles.
 fn normalize_request_path(request_path: &str) -> String {
     if request_path.is_empty() || request_path == "/" {
-        return "/".to_string();
+        return "/index.html".to_string();
     }
     let mut normalized = String::with_capacity(request_path.len() + 1);
     for component in request_path.split('/') {
@@ -299,9 +301,8 @@ mod tests {
         }
         match server.resolve("/") {
             ResolvedAsset::Found { content_type, .. } => {
-                // The SPA shell is served at "/" which has no file extension,
-                // so the content type falls back to the generic default.
-                assert!(!content_type.is_empty());
+                // The SPA shell is served at "/" with an explicit HTML type.
+                assert_eq!(content_type, "text/html; charset=utf-8");
             }
             ResolvedAsset::NotFound => panic!("index not found"),
         }

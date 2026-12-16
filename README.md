@@ -109,6 +109,15 @@ node --test frontend-tests/*.test.mjs  # frontend logic (39 tests)
 ./scripts/audit-css.sh                  # CSS class coverage audit
 ```
 
+UI checks (use a headless browser via the system Chrome; requires
+`npm install --no-save playwright`):
+
+```bash
+node frontend-tests/ui-verify.mjs        # 23 programmatic UI checks (responsive, a11y, dialogs, dark scheme)
+node frontend-tests/contrast-check.mjs  # WCAG AA contrast ratios for the design tokens, light + dark
+node frontend-tests/screenshots.mjs      # captures shots/01..11 PNGs of every main page for visual review
+```
+
 End-to-end against a running server:
 
 ```bash

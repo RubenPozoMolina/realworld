@@ -6,8 +6,10 @@ import { api, errorList } from "../api.js";
 import { Session } from "../session.js";
 import { h, mount, errorMessages, avatar, formatDate } from "../dom.js";
 import { renderMarkdown } from "../markdown.js";
-import { followButton } from "./shared.js";
+import { followButton, favoriteButton } from "./shared.js";
 import { toast } from "../app.js";
+import { confirmDialog } from "../dialog.js";
+import { trashIcon, pencilIcon } from "../icons.js";
 
 export async function render(container, params) {
   const slug = params.slug;
@@ -25,34 +27,20 @@ export async function render(container, params) {
   const session = Session.current();
   const isAuthor = session && session.username === article.author.username;
 
-  // Favorite button (authenticated users only).
-  const favoriteBtn = h("button", {
-    type: "button",
-    class: `btn btn-sm ${article.favorited ? "btn-primary" : "btn-outline-secondary"}`,
-    disabled: !session,
-  }, [article.favorited ? "Unfavorite" : "Favorite Article", h("span", { class: "counter", text: ` ${article.favoritesCount}` })]);
-  favoriteBtn.addEventListener("click", async () => {
-    favoriteBtn.disabled = true;
-    try {
-      const data = article.favorited ? await api.unfavorite(article.slug) : await api.favorite(article.slug);
-      article.favorited = data.article.favorited;
-      article.favoritesCount = data.article.favoritesCount;
-      favoriteBtn.textContent = "";
-      favoriteBtn.appendChild(document.createTextNode(article.favorited ? "Unfavorite" : "Favorite Article"));
-      favoriteBtn.appendChild(h("span", { class: "counter", text: ` ${article.favoritesCount}` }));
-      favoriteBtn.className = `btn btn-sm ${article.favorited ? "btn-primary" : "btn-outline-secondary"}`;
-    } catch (error) {
-      toast("Could not update favorite.", true);
-    }
-    favoriteBtn.disabled = !session;
-  });
+  const favoriteBtn = favoriteButton(article, Boolean(session));
 
   const authorActions = h("div", { class: "article-options" });
   if (isAuthor) {
-    const edit = h("a", { class: "btn btn-sm btn-outline-secondary", href: `#/editor/${encodeURIComponent(article.slug)}`, text: "Edit Article" });
-    const remove = h("button", { type: "button", class: "btn btn-sm btn-outline-danger", text: "Delete Article" });
+    const edit = h("a", { class: "btn btn-sm btn-outline-secondary" }, [pencilIcon(13), h("span", { text: "Edit Article" })]);
+    edit.href = `#/editor/${encodeURIComponent(article.slug)}`;
+    const remove = h("button", { type: "button", class: "btn btn-sm btn-outline-danger" }, [trashIcon(13), h("span", { text: "Delete Article" })]);
     remove.addEventListener("click", async () => {
-      if (!confirm("Delete this article? This cannot be undone.")) return;
+      const confirmed = await confirmDialog({
+        title: "Delete article",
+        message: "Delete this article? This cannot be undone.",
+        confirmLabel: "Delete",
+      });
+      if (!confirmed) return;
       try {
         await api.deleteArticle(article.slug);
         toast("Article deleted.");
@@ -90,7 +78,6 @@ export async function render(container, params) {
   ]);
 
   mount(container, [
-    h("div", { class: "banner banner-article" }),
     h("div", { class: "page article-page" }, [
       h("div", { class: "row" }, [
         h("div", { class: "col-md-9" }, [

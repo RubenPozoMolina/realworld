@@ -27,10 +27,19 @@ export async function render(container, params) {
 }
 
 function renderShell(container) {
-  const banner = h("div", { class: "banner" }, [
-    h("div", { class: "container" }, [
-      h("h1", { text: "conduit" }),
-      h("p", { text: "A place to share your knowledge." }),
+  const hero = h("section", { class: "hero", "aria-labelledby": "hero-title" }, [
+    h("div", { class: "hero-inner container" }, [
+      h("div", { class: "hero-copy" }, [
+        h("h1", { id: "hero-title", class: "hero-title", text: "Where good ideas connect." }),
+        h("p", { class: "hero-subtitle", text: "Conduit is a place to share your knowledge: publish articles, follow writers you trust and build your reading list." }),
+        h("div", { class: "hero-actions" }, [
+          h("a", { class: "btn btn-lg btn-primary", href: Session.current() ? "#/editor" : "#/register" }, [
+            Session.current() ? "Write an article" : "Create an account",
+          ]),
+          h("a", { class: "btn btn-lg btn-ghost hero-ghost", href: "#/login" }, ["Sign in"]),
+        ]),
+      ]),
+      h("div", { class: "hero-art", "aria-hidden": "true" }, [heroArt()]),
     ]),
   ]);
 
@@ -57,13 +66,53 @@ function renderShell(container) {
   ]);
 
   mount(container, [
-    banner,
+    hero,
     h("div", { class: "page" }, [
       h("div", { class: "row" }, [feedColumn, h("div", { class: "col-md-3" }, [tagsSidebar])]),
     ]),
   ]);
 
   loadTagsSidebar();
+}
+
+/** Decorative illustration built entirely with the DOM API (no innerHTML). */
+function heroArt() {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 320 240");
+  svg.setAttribute("class", "hero-illustration");
+  svg.setAttribute("focusable", "false");
+  const defs = document.createElementNS("http://www.w3.org/2000/svg", "defs");
+  const gradient = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
+  gradient.setAttribute("id", "hero-grad");
+  gradient.setAttribute("x1", "0");
+  gradient.setAttribute("y1", "0");
+  gradient.setAttribute("x2", "1");
+  gradient.setAttribute("y2", "1");
+  for (const [offset, color] of [["0", "var(--brand)"], ["1", "var(--brand-strong)"]]) {
+    const stop = document.createElementNS("http://www.w3.org/2000/svg", "stop");
+    stop.setAttribute("offset", offset);
+    stop.setAttribute("stop-color", color);
+    gradient.appendChild(stop);
+  }
+  defs.appendChild(gradient);
+  svg.appendChild(defs);
+  const shapes = [
+    ["rect", { x: 20, y: 30, width: 280, height: 180, rx: 18, fill: "var(--surface)", stroke: "var(--border)" }],
+    ["rect", { x: 44, y: 58, width: 120, height: 12, rx: 6, fill: "url(#hero-grad)" }],
+    ["rect", { x: 44, y: 82, width: 232, height: 8, rx: 4, fill: "var(--border)" }],
+    ["rect", { x: 44, y: 98, width: 200, height: 8, rx: 4, fill: "var(--border)" }],
+    ["rect", { x: 44, y: 114, width: 216, height: 8, rx: 4, fill: "var(--border)" }],
+    ["circle", { cx: 268, cy: 48, r: 10, fill: "var(--brand)" }],
+    ["rect", { x: 44, y: 146, width: 72, height: 22, rx: 11, fill: "var(--brand-soft)" }],
+    ["rect", { x: 124, y: 146, width: 72, height: 22, rx: 11, fill: "var(--brand-soft)" }],
+    ["rect", { x: 204, y: 146, width: 72, height: 22, rx: 11, fill: "var(--brand-soft)" }],
+  ];
+  for (const [tag, attrs] of shapes) {
+    const element = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [name, value] of Object.entries(attrs)) element.setAttribute(name, value);
+    svg.appendChild(element);
+  }
+  return svg;
 }
 
 function tabLink(label, tab) {

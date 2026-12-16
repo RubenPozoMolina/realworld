@@ -6,7 +6,7 @@
 import { api, errorList } from "../api.js";
 import { Session } from "../session.js";
 import { h, mount, errorMessages, avatar, formatDate } from "../dom.js";
-import { followButton } from "./shared.js";
+import { followButton, favoriteButton, articlePreview } from "./shared.js";
 import { toast } from "../app.js";
 
 const PAGE_SIZE = 10;
@@ -58,7 +58,12 @@ export async function render(container, params) {
 }
 
 function tabLink(label, href, active) {
-  return h("a", { class: active ? "active" : "", href, text: label, "aria-current": active ? "page" : null });
+  return h("a", {
+    class: `feed-toggle-link${active ? " active" : ""}`,
+    href,
+    text: label,
+    "aria-current": active ? "page" : null,
+  });
 }
 
 async function loadArticles(username, favorites, listContainer, pagination) {
@@ -108,27 +113,5 @@ async function loadArticles(username, favorites, listContainer, pagination) {
 }
 
 function previewCard(article, session) {
-  const meta = h("div", { class: "article-meta" }, [
-    h("div", { class: "info" }, [
-      avatar(article.author, "user-avatar"),
-      h("a", { href: `#/profile/${encodeURIComponent(article.author.username)}`, text: article.author.username }),
-      h("span", { class: "date", text: formatDate(article.createdAt) }),
-    ]),
-    h("div", { class: "article-options" }, [
-      h("span", { class: "counter", text: `${article.favoritesCount} favorites` }),
-    ]),
-  ]);
-  return h("article", { class: "article-preview" }, [
-    meta,
-    h("div", { class: "preview-link" }, [
-      h("div", {}, [
-        h("a", { class: "preview-title", href: `#/article/${encodeURIComponent(article.slug)}` }, [h("h1", { text: article.title })]),
-        h("p", { text: article.description }),
-        h("div", { class: "tag-list" }, (article.tagList || []).map((tag) =>
-          h("a", { class: "tag-pill tag-default", href: `#/?tag=${encodeURIComponent(tag)}`, text: tag })
-        )),
-      ]),
-      avatar(article.author, "user-avatar fallback-image"),
-    ]),
-  ]);
+  return articlePreview(article, Boolean(session));
 }

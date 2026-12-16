@@ -1,11 +1,24 @@
 /**
- * app.js — entry point: session restore, router bootstrap, navbar state,
- * global toast feedback. Loads route modules lazily via dynamic import().
+ * app.js — entry point: session restore, router bootstrap, navbar state
+ * (including mobile navigation), document titles, global toast feedback.
+ * Loads route modules lazily via dynamic import().
  */
 import { startRouter } from "./router.js";
 import { Session } from "./session.js";
+import { checkIcon, warningIcon } from "./icons.js";
 
-const AUTH_ROUTES = new Set(["settings", "editor", "new-article"]);
+/** Human-readable document title per route. */
+const TITLES = {
+  home: "Conduit — Where good ideas connect",
+  login: "Sign in · Conduit",
+  register: "Sign up · Conduit",
+  settings: "Settings · Conduit",
+  editor: "New article · Conduit",
+  "edit-article": "Edit article · Conduit",
+  article: "Article · Conduit",
+  profile: "Profile · Conduit",
+  "profile-favorites": "Favorites · Conduit",
+};
 
 function renderNavbar() {
   const target = document.getElementById("navbar-auth");
@@ -14,7 +27,7 @@ function renderNavbar() {
 
   if (session) {
     const profileLink = document.createElement("a");
-    profileLink.className = "nav-link";
+    profileLink.className = "nav-link navbar-profile";
     profileLink.href = `#/profile/${session.username}`;
     if (session.image) {
       const img = document.createElement("img");
@@ -25,6 +38,7 @@ function renderNavbar() {
       profileLink.appendChild(img);
     }
     const name = document.createElement("span");
+    name.className = "navbar-username";
     name.textContent = session.username;
     profileLink.appendChild(name);
     target.appendChild(profileLink);
@@ -36,24 +50,25 @@ function renderNavbar() {
     target.appendChild(newArticle);
 
     const settings = document.createElement("a");
-    settings.className = "btn btn-sm btn-outline-secondary";
+    settings.className = "btn btn-sm btn-ghost";
     settings.href = "#/settings";
     settings.textContent = "Settings";
     target.appendChild(settings);
 
     const signOut = document.createElement("button");
     signOut.type = "button";
-    signOut.className = "btn btn-sm btn-outline-danger";
+    signOut.className = "btn btn-sm btn-ghost nav-sign-out";
     signOut.textContent = "Sign out";
     signOut.addEventListener("click", () => {
       Session.clear();
+      renderNavbar();
       toast("Signed out.");
       location.hash = "#/";
     });
     target.appendChild(signOut);
   } else {
     const signIn = document.createElement("a");
-    signIn.className = "btn btn-sm btn-outline-secondary";
+    signIn.className = "btn btn-sm btn-ghost";
     signIn.href = "#/login";
     signIn.textContent = "Sign in";
     target.appendChild(signIn);
@@ -66,14 +81,42 @@ function renderNavbar() {
   }
 }
 
+/** Opens/closes the mobile navigation drawer. */
+function setupMobileNav() {
+  const toggle = document.getElementById("nav-toggle");
+  const navbar = document.querySelector(".navbar");
+  const nav = document.getElementById("navbar-nav");
+  if (!toggle || !navbar) return;
+
+  const setOpen = (open) => {
+    navbar.classList.toggle("nav-open", open);
+    toggle.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  setOpen(false);
+
+  toggle.addEventListener("click", () => {
+    setOpen(!navbar.classList.contains("nav-open"));
+  });
+  // Close the drawer whenever a navigation entry is chosen.
+  nav.addEventListener("click", (event) => {
+    if (event.target.closest("a, button")) setOpen(false);
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && navbar.classList.contains("nav-open")) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+}
+
 /** Shows a transient toast message (feedback after every action). */
 export function toast(message, isError = false) {
   const existing = document.querySelector(".toast");
   if (existing) existing.remove();
   const element = document.createElement("div");
   element.className = isError ? "toast toast-error" : "toast";
-  element.setAttribute("role", "status");
-  element.textContent = message;
+  element.setAttribute("role", isError ? "alert" : "status");
+  element.append(isError ? warningIcon(18) : checkIcon(18), document.createTextNode(message));
   document.body.appendChild(element);
   setTimeout(() => element.remove(), 3000);
 }
@@ -87,16 +130,22 @@ function onRouteChange(route) {
     }
   }
   renderNavbar();
-  document.getElementById("app").textContent = "";
-  document.title = "Conduit";
-  route.load().catch((error) => {
-    console.error(error);
-    toast("Failed to load page.", true);
-  });
+  const app = document.getElementById("app");
+  app.textContent = "";
+  document.title = TITLES[route.name] || "Conduit";
+  window.scrollTo({ top: 0 });
+  route
+    .load()
+    .then((module) => module.render(app, route.params))
+    .catch((error) => {
+      console.error(error);
+      toast("Failed to load page.", true);
+    });
 }
 
 window.addEventListener("DOMContentLoaded", () => {
   Session.restore();
+  setupMobileNav();
   startRouter(onRouteChange);
   renderNavbar();
 });
