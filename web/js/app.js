@@ -13,7 +13,7 @@ const TITLES = {
   login: "Sign in · Conduit",
   register: "Sign up · Conduit",
   settings: "Settings · Conduit",
-  editor: "New article · Conduit",
+  "new-article": "New article · Conduit",
   "edit-article": "Edit article · Conduit",
   article: "Article · Conduit",
   profile: "Profile · Conduit",
@@ -63,7 +63,9 @@ function renderNavbar() {
       Session.clear();
       renderNavbar();
       toast("Signed out.");
-      location.hash = "#/";
+      // location.hash may already be "#/" (no hashchange event fires), so
+      // refresh the current page too — e.g. favorite buttons must disappear.
+      refreshCurrentRoute();
     });
     target.appendChild(signOut);
   } else {
@@ -121,14 +123,37 @@ export function toast(message, isError = false) {
   setTimeout(() => element.remove(), 3000);
 }
 
+let lastRoute = null;
+
+/** Renders the current route (if any) into #app. */
+function renderCurrentRoute() {
+  if (!lastRoute) return;
+  const app = document.getElementById("app");
+  app.textContent = "";
+  lastRoute
+    .load()
+    .then((module) => module.render(app, lastRoute.params))
+    .catch((error) => {
+      console.error(error);
+      toast("Failed to load page.", true);
+    });
+}
+
+/** Re-renders the current page after a session change (sign out, login). */
+function refreshCurrentRoute() {
+  renderNavbar();
+  renderCurrentRoute();
+}
+
 function onRouteChange(route) {
   // Guard private routes: anonymous users are redirected to sign in.
-  if (route.name === "settings" || route.name === "editor" || route.name === "edit-article") {
+  if (route.name === "settings" || route.name === "new-article" || route.name === "edit-article") {
     if (!Session.current()) {
       location.hash = "#/login";
       return;
     }
   }
+  lastRoute = route;
   renderNavbar();
   const app = document.getElementById("app");
   app.textContent = "";
@@ -148,4 +173,15 @@ window.addEventListener("DOMContentLoaded", () => {
   setupMobileNav();
   startRouter(onRouteChange);
   renderNavbar();
+  // Login/register/sign-out change the session without necessarily firing a
+  // hashchange (e.g. already on "#/"): keep the navbar and page in sync.
+  window.addEventListener("conduit:session-changed", () => {
+    renderNavbar();
+    // Anonymous users must not stay on a private page.
+    if (lastRoute && ["settings", "new-article", "edit-article"].includes(lastRoute.name) && !Session.current()) {
+      location.hash = "#/login";
+      return;
+    }
+    renderCurrentRoute();
+  });
 });

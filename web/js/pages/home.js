@@ -18,7 +18,7 @@ export async function render(container, params) {
     currentTab = "tag";
     currentTag = params.tag;
     currentPage = 1;
-  } else if (currentTab === "tag" && !params) {
+  } else if (currentTab === "tag") {
     currentTab = "global";
     currentTag = null;
   }

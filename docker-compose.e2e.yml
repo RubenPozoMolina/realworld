@@ -1,0 +1,27 @@
+# Test overrides for the browser end-to-end suite.
+#
+# The default RATE_LIMIT_AUTH_PER_MINUTE=10 is a security feature that the
+# test suite would trip over (it registers many users back-to-back). For the
+# dedicated e2e container we raise the limits, use a separate volume and a
+# different published port so the default compose stack stays untouched:
+#
+#   docker compose -p realworld-e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
+#   REALWORLD_BASE=http://127.0.0.1:8100 node --test frontend-tests/e2e-behaviour.test.mjs
+name: realworld-e2e
+
+services:
+  conduit:
+    environment:
+      LISTEN_ADDR: 0.0.0.0:8000
+      DATABASE_PATH: /app/data/realworld.db
+      REALWORLD_SEED: "true"
+      RUST_LOG: warn
+      RATE_LIMIT_PER_MINUTE: "10000"
+      RATE_LIMIT_AUTH_PER_MINUTE: "10000"
+      RATE_LIMIT_LOCKOUT_THRESHOLD: "1000"
+    ports: !override
+      - "8100:8000"
+    # Bind mount instead of a named volume: named volumes are created
+    # root-owned and the container runs as the non-root conduit user.
+    volumes: !override
+      - ./e2e-data:/app/data

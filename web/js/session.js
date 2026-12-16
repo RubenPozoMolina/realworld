@@ -5,6 +5,13 @@
 const STORAGE_KEY = "conduit-token";
 const USER_KEY = "conduit-user";
 
+/** Announces session changes so the navbar (and current page) can react,
+ *  even when no hashchange event fires (e.g. already on "#/"). */
+function announceChange() {
+  if (typeof window === "undefined" || typeof window.dispatchEvent !== "function") return;
+  window.dispatchEvent(new CustomEvent("conduit:session-changed"));
+}
+
 export const Session = {
   current() {
     try {
@@ -30,6 +37,7 @@ export const Session = {
     } catch {
       /* storage unavailable: session lives only in memory for this page */
     }
+    announceChange();
   },
 
   clear() {
@@ -39,6 +47,7 @@ export const Session = {
     } catch {
       /* ignore */
     }
+    announceChange();
   },
 
   restore() {

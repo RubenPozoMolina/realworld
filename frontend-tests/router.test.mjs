@@ -33,10 +33,11 @@ test("compilePattern decodes URI components", () => {
   assert.deepEqual(match("#/article/hello%20world"), { slug: "hello world" });
 });
 
-test("compilePattern ignores query strings", () => {
+test("compilePattern exposes query-string filters as params", () => {
   const match = compilePattern("#/");
-  assert.deepEqual(match("#/?tag=rust"), {});
-  assert.deepEqual(match("#/?page=2"), {});
+  assert.deepEqual(match("#/?tag=rust"), { tag: "rust" });
+  assert.deepEqual(match("#/?page=2"), { page: "2" });
+  assert.deepEqual(match("#/"), {});
 });
 
 test("matchRoute finds known routes", () => {

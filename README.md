@@ -101,35 +101,71 @@ All settings are environment variables (see `src/config.rs`):
 
 ## Testing
 
+### Quick start
+
 ```bash
 cargo test                            # unit + integration (62 tests)
-cargo test --test security              # injection, XSS, traversal, tokens
-cargo test --release --test perf        # 10k-article latency budgets
 node --test frontend-tests/*.test.mjs  # frontend logic (39 tests)
 ./scripts/audit-css.sh                  # CSS class coverage audit
+./scripts/smoke-test.sh http://127.0.0.1:8000   # API smoke test against a running server
 ```
 
-UI checks (use a headless browser via the system Chrome; requires
-`npm install --no-save playwright`):
+### Server-side tests
 
 ```bash
-node frontend-tests/ui-verify.mjs        # 23 programmatic UI checks (responsive, a11y, dialogs, dark scheme)
-node frontend-tests/contrast-check.mjs  # WCAG AA contrast ratios for the design tokens, light + dark
-node frontend-tests/screenshots.mjs      # captures shots/01..11 PNGs of every main page for visual review
-```
-
-End-to-end against a running server:
-
-```bash
-./scripts/smoke-test.sh http://127.0.0.1:8000
-./scripts/benchmark.sh http://127.0.0.1:8000 300
-./scripts/api-spec-test.sh               # runs newman if installed
+cargo test --test security              # injection, XSS, path traversal, token handling
+cargo test --release --test perf        # 10k-article latency budgets
+./scripts/benchmark.sh http://127.0.0.1:8000 300  # read-latency benchmark
+./scripts/api-spec-test.sh              # runs newman if installed
 ```
 
 `scripts/api-spec-test.sh` uses [newman](https://learning.postman.com/docs/developer/newman-introduction/)
 when available (set `REALWORLD_COLLECTION` to the official
 `conduit.postman_collection.json`); otherwise it skips loudly, since the
 repository's own integration tests cover the same endpoints.
+
+### Browser end-to-end tests (headless Chrome)
+
+`frontend-tests/e2e-behaviour.test.mjs` drives the real UI in a headless
+browser and asserts the *visible result* of every interactive control:
+navbar/footer navigation, feed tabs, the tag filter, pagination, favourite
+and follow buttons, commenting, article deletion (including the dialog's
+Cancel / close-icon / Escape / backdrop behaviour and its no-stacking
+guarantee), form validation, the mobile navigation at 360px, route guards
+for anonymous visitors and rejection of tampered tokens.
+
+Prerequisites:
+
+```bash
+npm install --no-save playwright   # into frontend-tests/, uses the system Chrome
+```
+
+The suite launches the system browser (`google-chrome` or `chromium`); no
+browser download is required. It expects a server **with relaxed rate
+limits**, because registering the many throw-away accounts one test makes
+would otherwise trip the production auth limiter. A dedicated instance is
+provided by `docker-compose.e2e.yml` (port 8100, rate limits raised, SQLite
+database bind-mounted to `./e2e-data/`):
+
+```bash
+docker compose -p realworld-e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --build
+REALWORLD_BASE=http://127.0.0.1:8100 node --test frontend-tests/e2e-behaviour.test.mjs
+docker compose -p realworld-e2e -f docker-compose.yml -f docker-compose.e2e.yml down -v
+```
+
+`REALWORLD_BASE` selects the server under test (defaults to
+`http://127.0.0.1:8000`); point it at any running instance to reuse one.
+The `e2e-data/` directory is gitignored — delete it between runs if you
+want a pristine database (the compose `down -v` does not remove it, because
+it is a host bind mount).
+
+### UI review checks
+
+```bash
+node frontend-tests/ui-verify.mjs        # 23 programmatic UI checks (responsive, a11y, dialogs, dark scheme)
+node frontend-tests/contrast-check.mjs  # WCAG AA contrast ratios for the design tokens, light + dark
+node frontend-tests/screenshots.mjs      # captures shots/01..11 PNGs of every main page for visual review
+```
 
 ## Measured performance
 

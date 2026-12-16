@@ -23,7 +23,9 @@ const ROUTES = [
 export function compilePattern(pattern) {
   const patternParts = pattern.split("/").filter(Boolean);
   return function match(hash) {
-    const clean = (hash || "#/").split("?")[0];
+    const full = hash || "#/";
+    const queryIndex = full.indexOf("?");
+    const clean = queryIndex === -1 ? full : full.slice(0, queryIndex);
     const hashParts = clean.split("/").filter(Boolean);
     if (hashParts.length !== patternParts.length) return null;
     const params = {};
@@ -34,6 +36,13 @@ export function compilePattern(pattern) {
         params[expected.slice(1)] = decodeURIComponent(actual);
       } else if (expected !== actual) {
         return null;
+      }
+    }
+    // Query-string filters (e.g. #/?tag=rust) become route params.
+    if (queryIndex !== -1) {
+      const query = new URLSearchParams(full.slice(queryIndex + 1));
+      for (const [key, value] of query.entries()) {
+        if (!(key in params)) params[key] = value;
       }
     }
     return params;

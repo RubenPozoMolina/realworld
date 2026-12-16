@@ -13,3 +13,6 @@ node_modules/
 # UI review screenshots and Playwright install
 shots/
 package-lock.json
+
+# Browser E2E test database (host bind mount for the e2e container)
+e2e-data/
