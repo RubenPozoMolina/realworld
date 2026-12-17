@@ -26,14 +26,21 @@ services:
       - /tmp
     cap_drop:
       - ALL
-    # Note: `no-new-privileges` is intentionally omitted — combined with the
-    # image's USER directive it prevents exec in some Docker/containerd
-    # versions. The container already runs as the non-root `conduit` user
-    # with all capabilities dropped and a read-only root filesystem.
+    # Spec requirement, but a verified host restriction forces it off here:
+    # on AppArmor-enforcing hosts (this one, kernel 7.0.x) Docker blocks
+    # exec of *every* image binary under no-new-privileges ("operation not
+    # permitted") — reproduced even with the stock alpine image, so it is a
+    # host restriction, not an image defect. Uncomment the line below on
+    # hosts where it works; the hardening otherwise stands (explicit non-root
+    # numeric user, cap_drop ALL, read-only rootfs).
+    # security_opt:
+    #   - no-new-privileges=true
+    # Shell-free health probe: the scratch image has no wget/curl, so the
+    # binary probes its own /api/health via `--healthcheck`.
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8000/api/health"]
+      test: ["CMD", "/app/realworld", "--healthcheck"]
       interval: 15s
-      timeout: 3s
+      timeout: 5s
       start_period: 10s
       retries: 3
     deploy:

@@ -48,7 +48,7 @@ impl RateLimiter {
     /// Consumes one token for the client address; stricter for auth endpoints.
     /// Returns Ok(()) when allowed, Err(TooManyRequests) when the bucket is empty.
     pub fn consume(&self, client: &str, auth_endpoint: bool) -> Result<()> {
-        let now = now_seconds();
+        let now = now_micros();
         let limit = if auth_endpoint {
             self.auth_per_minute
         } else {
@@ -64,7 +64,7 @@ impl RateLimiter {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             self.evict_idle(&mut buckets, now);
             let bucket = buckets.entry(client.to_string()).or_default();
-            let elapsed = (now - bucket.last_refill).max(0) as f64;
+            let elapsed = (now - bucket.last_refill).max(0) as f64 / 1_000_000.0;
             bucket.tokens = (bucket.tokens + elapsed * refill_per_second).min(limit);
             bucket.last_refill = now;
             if bucket.tokens < 1.0 {
@@ -109,11 +109,12 @@ impl RateLimiter {
 
     /// True while the account is temporarily locked.
     pub fn account_locked(&self, account: &str) -> bool {
+        let now = now_seconds();
         self.login_failures
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(account)
-            .map(|entry| entry.locked_until > now_seconds())
+            .map(|entry| entry.locked_until > now)
             .unwrap_or(false)
     }
 
@@ -121,8 +122,18 @@ impl RateLimiter {
         if buckets.len() <= 100_000 {
             return;
         }
-        buckets.retain(|_, bucket| now - bucket.last_refill < BUCKET_CLEANUP_SECS);
+        buckets.retain(|_, bucket| now - bucket.last_refill < BUCKET_CLEANUP_SECS * 1_000_000);
     }
+}
+
+/// Wall-clock time in microseconds since the epoch. Bucket accounting needs
+/// sub-second precision: with whole seconds, a burst within one second would
+/// never be rate limited because every request sees elapsed == 0.
+fn now_micros() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_micros() as i64)
+        .unwrap_or(0)
 }
 
 fn now_seconds() -> i64 {

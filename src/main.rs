@@ -16,6 +16,18 @@ fn main() -> ExitCode {
         log::error!("panic captured: {info}");
     }));
 
+    // `--healthcheck` is the shell-free probe used by the container's
+    // HEALTHCHECK; it never starts the server.
+    if std::env::args().any(|arg| arg == "--healthcheck") {
+        return match realworld::healthcheck_probe() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                log::error!("healthcheck failed: {error}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+
     match realworld::run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

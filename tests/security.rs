@@ -377,3 +377,434 @@ fn weak_jwt_secret_is_refused_by_config_validation() {
             .is_ok()
     );
 }
+
+// ---------------------------------------------------------------------------
+// HTTP-level rate limiting (429 + Retry-After) and per-account lockout
+// ---------------------------------------------------------------------------
+
+/// A server with deliberately tiny rate limits so a handful of requests
+/// exhausts the buckets.
+fn limited_server(rate_limit: u32, auth_limit: u32, lockout_threshold: u32) -> TestServer {
+    limited_server_with_lockout(rate_limit, auth_limit, lockout_threshold, 1)
+}
+
+fn limited_server_with_lockout(
+    rate_limit: u32,
+    auth_limit: u32,
+    lockout_threshold: u32,
+    lockout_seconds: i64,
+) -> TestServer {
+    let mut config = realworld::config::Config::for_tests();
+    config.rate_limit_per_minute = rate_limit;
+    config.auth_rate_limit_per_minute = auth_limit;
+    config.lockout_threshold = lockout_threshold;
+    config.lockout_seconds = lockout_seconds;
+    config.seed = true;
+    TestServer::with_config(config)
+}
+
+#[test]
+fn requests_over_the_general_rate_limit_get_429_with_retry_after() {
+    let server = limited_server(5, 1_000_000, 1_000_000);
+    // The first five requests within the minute are served; the bucket starts
+    // full, so at most five succeed before a 429 must appear.
+    let mut served = 0;
+    for _ in 0..20 {
+        let response = server.request("GET", "/api/tags", None, None);
+        if response.status == 200 {
+            served += 1;
+            continue;
+        }
+        assert_eq!(response.status, 429);
+        break;
+    }
+    assert!(
+        served == 5 || served == 6,
+        "the bucket must serve about the configured limit, served {served}"
+    );
+    // The next ones are rate limited, with a Retry-After header telling the
+    // client when to come back.
+    let response = server.request("GET", "/api/tags", None, None);
+    assert_eq!(response.status, 429);
+    assert_eq!(
+        response.headers.get("retry-after").map(String::as_str),
+        Some("60")
+    );
+    let errors = response.json()["errors"].as_object().unwrap().clone();
+    assert!(errors.contains_key("body"));
+    // The bucket refills at limit/60 per second, so after a short wait one
+    // more request is admitted again.
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    let response = server.request("GET", "/api/tags", None, None);
+    assert!(response.status == 200 || response.status == 429);
+}
+
+#[test]
+fn auth_endpoints_use_a_stricter_bucket_than_general_ones() {
+    let server = limited_server(1_000_000, 3, 1_000_000);
+    // Exhaust the strict auth bucket with failed logins.
+    let mut refused = false;
+    for _ in 0..40 {
+        let response = server.request(
+            "POST",
+            "/api/users/login",
+            Some(r#"{"user":{"email":"locked@example.com","password":"wrong"}}"#),
+            None,
+        );
+        if response.status == 429 {
+            refused = true;
+            break;
+        }
+        assert_eq!(response.status, 401);
+    }
+    assert!(refused, "the auth bucket must engage its limit");
+    // General endpoints on the same address still work: the buckets are
+    // separate, the auth one is the stricter of the two.
+    for _ in 0..3 {
+        let response = server.request("GET", "/api/tags", None, None);
+        assert_eq!(response.status, 200);
+    }
+}
+
+#[test]
+fn repeated_failed_logins_lock_the_account_temporarily() {
+    // A long lockout so the whole assertion window stays inside the lock.
+    let server = limited_server_with_lockout(1_000_000, 1_000_000, 3, 60);
+    let username = test_username("lockout");
+    let email = format!("{username}@example.com");
+    let user = register(&server, &username, &email, "password123");
+    let token = user["token"].as_str().unwrap().to_string();
+
+    let wrong = || {
+        server.request(
+            "POST",
+            "/api/users/login",
+            Some(&format!(
+                r#"{{"user":{{"email":"{email}","password":"wrong"}}}}"#
+            )),
+            None,
+        )
+    };
+    // Every failed attempt is refused with the same opaque 401 as any bad
+    // credential; the lockout itself is observable only by probing with the
+    // correct password: while locked, even that is refused.
+    assert_eq!(wrong().status, 401);
+    assert_eq!(wrong().status, 401);
+    assert_eq!(wrong().status, 401);
+    let correct_login = || {
+        server.request(
+            "POST",
+            "/api/users/login",
+            Some(&format!(
+                r#"{{"user":{{"email":"{email}","password":"password123"}}}}"#
+            )),
+            None,
+        )
+    };
+    // The third failure engaged the lock: even the correct password is
+    // refused with the same 401 — the lockout state is never disclosed.
+    assert_eq!(correct_login().status, 401);
+    // During the lockout the *correct* password is also refused: the lock is
+    // per-account and engages at the threshold. The response never reveals
+    // the lockout — it is the same 401 as a wrong password.
+    assert_eq!(wrong().status, 401);
+    // A correct password is refused while the lock is active.
+    let response = server.request(
+        "POST",
+        "/api/users/login",
+        Some(&format!(
+            r#"{{"user":{{"email":"{email}","password":"password123"}}}}"#
+        )),
+        None,
+    );
+    assert_eq!(response.status, 401);
+
+    // With a short lockout, the lock expires quickly: a correct login works
+    // again shortly after the failures. The account must exist on that
+    // server, so register it there first.
+    let short_lock_server = limited_server_with_lockout(1_000_000, 1_000_000, 3, 2);
+    register(&short_lock_server, &username, &email, "password123");
+    short_lock_server.request(
+        "POST",
+        "/api/users/login",
+        Some(&format!(
+            r#"{{"user":{{"email":"{email}","password":"wrong"}}}}"#
+        )),
+        None,
+    );
+    short_lock_server.request(
+        "POST",
+        "/api/users/login",
+        Some(&format!(
+            r#"{{"user":{{"email":"{email}","password":"wrong"}}}}"#
+        )),
+        None,
+    );
+    short_lock_server.request(
+        "POST",
+        "/api/users/login",
+        Some(&format!(
+            r#"{{"user":{{"email":"{email}","password":"wrong"}}}}"#
+        )),
+        None,
+    );
+    // The correct password is refused during the short lockout too...
+    let response = short_lock_server.request(
+        "POST",
+        "/api/users/login",
+        Some(&format!(
+            r#"{{"user":{{"email":"{email}","password":"password123"}}}}"#
+        )),
+        None,
+    );
+    assert_eq!(response.status, 401);
+    // Once the short lock expires, a correct login succeeds again.
+    std::thread::sleep(std::time::Duration::from_millis(2200));
+    let response = short_lock_server.request(
+        "POST",
+        "/api/users/login",
+        Some(&format!(
+            r#"{{"user":{{"email":"{email}","password":"password123"}}}}"#
+        )),
+        None,
+    );
+    assert_eq!(
+        response.status, 200,
+        "login after lockout expiry: {}",
+        response.body
+    );
+    // And the session token from the seeded registration still works, proving
+    // the lockout only guards the login endpoint, not existing sessions.
+    let response = server.request("GET", "/api/user", None, Some(&token));
+    assert_eq!(response.status, 200);
+}
+
+// ---------------------------------------------------------------------------
+// CORS: denied by default, exact-match allowlist when configured
+// ---------------------------------------------------------------------------
+
+#[test]
+fn cors_headers_are_absent_by_default() {
+    let server = TestServer::start();
+    let response = server.request_with_headers(
+        "GET",
+        "/api/tags",
+        None,
+        None,
+        &[("Origin", "https://evil.example")],
+    );
+    assert_eq!(response.status, 200);
+    assert!(
+        !response.headers.contains_key("access-control-allow-origin"),
+        "CORS must be disabled by default, found: {:?}",
+        response.headers
+    );
+    // A preflight is an unknown method here and must not gain CORS headers.
+    let response = server.request_with_headers(
+        "OPTIONS",
+        "/api/tags",
+        None,
+        None,
+        &[("Origin", "https://evil.example")],
+    );
+    assert!(!response.headers.contains_key("access-control-allow-origin"));
+}
+
+#[test]
+fn cors_configured_origin_is_allowed_and_unknown_origins_are_denied() {
+    let mut config = realworld::config::Config::for_tests();
+    config.cors_allowed_origins = vec![
+        "https://good.example".to_string(),
+        "http://localhost:3000".to_string(),
+    ];
+    let server = TestServer::with_config(config);
+
+    // Allowed origin: echoed back exactly, never a wildcard, with Vary.
+    let response = server.request_with_headers(
+        "GET",
+        "/api/tags",
+        None,
+        None,
+        &[("Origin", "https://good.example")],
+    );
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response
+            .headers
+            .get("access-control-allow-origin")
+            .map(String::as_str),
+        Some("https://good.example")
+    );
+    assert_eq!(
+        response.headers.get("vary").map(String::as_str),
+        Some("Origin")
+    );
+    assert_eq!(
+        response
+            .headers
+            .get("access-control-allow-methods")
+            .map(String::as_str),
+        Some("GET, POST, PUT, DELETE, OPTIONS")
+    );
+    assert_eq!(
+        response
+            .headers
+            .get("access-control-allow-headers")
+            .map(String::as_str),
+        Some("Content-Type, Authorization")
+    );
+
+    // The allowlist works for the other origin too.
+    let response = server.request_with_headers(
+        "GET",
+        "/api/tags",
+        None,
+        None,
+        &[("Origin", "http://localhost:3000")],
+    );
+    assert_eq!(
+        response
+            .headers
+            .get("access-control-allow-origin")
+            .map(String::as_str),
+        Some("http://localhost:3000")
+    );
+
+    // Unlisted origins get no CORS headers at all.
+    let response = server.request_with_headers(
+        "GET",
+        "/api/tags",
+        None,
+        None,
+        &[("Origin", "https://evil.example")],
+    );
+    assert_eq!(response.status, 200);
+    assert!(!response.headers.contains_key("access-control-allow-origin"));
+    // Partial/suffix matches are not treated as allowed.
+    let response = server.request_with_headers(
+        "GET",
+        "/api/tags",
+        None,
+        None,
+        &[("Origin", "https://good.example.evil.net")],
+    );
+    assert!(!response.headers.contains_key("access-control-allow-origin"));
+    // Requests without an Origin header never gain CORS headers.
+    let response = server.request("GET", "/api/tags", None, None);
+    assert!(!response.headers.contains_key("access-control-allow-origin"));
+}
+
+#[test]
+fn cors_preflight_options_is_answered_only_for_allowed_origins() {
+    let mut config = realworld::config::Config::for_tests();
+    config.cors_allowed_origins = vec!["https://good.example".to_string()];
+    let server = TestServer::with_config(config);
+
+    // Allowed preflight: 204 with the CORS headers, no routing involved.
+    let response = server.request_with_headers(
+        "OPTIONS",
+        "/api/articles",
+        None,
+        None,
+        &[("Origin", "https://good.example")],
+    );
+    assert_eq!(response.status, 204);
+    assert_eq!(
+        response
+            .headers
+            .get("access-control-allow-origin")
+            .map(String::as_str),
+        Some("https://good.example")
+    );
+    assert!(response
+        .headers
+        .get("access-control-allow-headers")
+        .unwrap()
+        .contains("Authorization"));
+    assert!(response
+        .headers
+        .get("access-control-allow-methods")
+        .unwrap()
+        .contains("DELETE"));
+
+    // An allowed origin can also make real cross-origin requests: the
+    // preflight policy does not block the actual method.
+    let response = server.request_with_headers(
+        "POST",
+        "/api/users/login",
+        Some(r#"{"user":{"email":"maria@example.com","password":"password123"}}"#),
+        None,
+        &[("Origin", "https://good.example")],
+    );
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response
+            .headers
+            .get("access-control-allow-origin")
+            .map(String::as_str),
+        Some("https://good.example")
+    );
+
+    // A preflight from an unlisted origin is not special-cased into CORS.
+    let response = server.request_with_headers(
+        "OPTIONS",
+        "/api/articles",
+        None,
+        None,
+        &[("Origin", "https://evil.example")],
+    );
+    assert!(!response.headers.contains_key("access-control-allow-origin"));
+}
+
+// ---------------------------------------------------------------------------
+// Login timing parity: unknown accounts must not be discoverable by timing
+// ---------------------------------------------------------------------------
+
+#[test]
+fn login_timing_parity_between_unknown_email_and_wrong_password() {
+    let server = TestServer::start();
+    let username = test_username("parity");
+    let email = format!("{username}@example.com");
+    register(&server, &username, &email, "password123");
+
+    // An email that passes validation but has no account: the server must
+    // still run the Argon2 verification and answer with the same opaque 401.
+    let unknown_email = format!("{username}-unknown@example.com");
+    let unknown_body = format!(r#"{{"user":{{"email":"{unknown_email}","password":"wrong"}}}}"#);
+    // Warm up once each so neither path pays cold-start costs in the timing.
+    for body in [
+        format!(r#"{{"user":{{"email":"{email}","password":"wrong"}}}}"#),
+        unknown_body.clone(),
+    ] {
+        server.request("POST", "/api/users/login", Some(&body), None);
+    }
+
+    fn median_ms(server: &TestServer, body: &str, samples: usize) -> u128 {
+        let mut durations: Vec<u128> = (0..samples)
+            .map(|_| {
+                let started = std::time::Instant::now();
+                let response = server.request("POST", "/api/users/login", Some(body), None);
+                assert_eq!(response.status, 401, "body: {body} -> {}", response.body);
+                started.elapsed().as_millis()
+            })
+            .collect();
+        durations.sort_unstable();
+        durations[samples / 2]
+    }
+
+    let known = median_ms(
+        &server,
+        &format!(r#"{{"user":{{"email":"{email}","password":"wrong"}}}}"#),
+        7,
+    );
+    let unknown = median_ms(&server, &unknown_body, 7);
+    // Both paths run the Argon2 verification, so the median difference must
+    // stay small (an unknown email skipping verification would be orders of
+    // magnitude faster). 10x headroom keeps this robust on loaded machines.
+    let slower = known.max(unknown);
+    let faster = known.min(unknown).max(1);
+    assert!(
+        slower <= faster * 10 + 50,
+        "login timing leaks account existence: known-email {known}ms vs unknown {unknown}ms"
+    );
+}

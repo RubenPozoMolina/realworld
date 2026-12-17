@@ -78,7 +78,7 @@ realworld/
 ├── DESIGN.md                      # this document
 ├── README.md                      # run, test, benchmark instructions + measured numbers
 ├── Cargo.toml                     # workspace-free single crate; release profile as above
-├── Dockerfile                     # multi-stage: rust:1-alpine (musl build) -> minimal non-root image
+├── Dockerfile                     # multi-stage: rust:1-alpine (musl build) -> scratch, non-root numeric user
 ├── docker-compose.yml             # read_only, cap_drop ALL, no-new-privileges, resource limits
 ├── .env.example                   # fake JWT_SECRET that the server *must* refuse + generation note
 ├── .gitignore
@@ -376,15 +376,18 @@ frontend tests: `node --test frontend-tests/*.test.mjs`.
 ## 10. Deployment
 
 - `Dockerfile`: stage 1 `rust:1-alpine` (musl target, dependency-cached first layer) builds the
-  fully static binary; stage 2 is a minimal base running the binary as a dedicated non-root
-  numeric user (`conduit`, uid/gid 10001); `ENTRYPOINT ["/app/realworld"]`; the `HEALTHCHECK`
-  probes `GET /api/health` without invoking a shell.
+  fully static binary and creates the explicit non-root group/user (`addgroup` before
+  `adduser`, uid/gid 10001); stage 2 is `scratch` (the musl binary needs no libc), running as
+  that numeric user; `ENTRYPOINT ["/app/realworld"]`; the `HEALTHCHECK` probes the API through
+  the binary itself (`/app/realworld --healthcheck`, a one-shot `GET /api/health` over a raw
+  socket) without invoking a shell — possible precisely because the image has none.
 - `docker-compose.yml`: `read_only: true` root filesystem with a tmpfs `/tmp`, `cap_drop:
-  [ALL]`, `deploy.resources.limits` (cpus + memory), a named volume mounted only at the
-  database path, healthcheck wired, `JWT_SECRET` from `.env`. (`no-new-privileges` is
-  intentionally omitted there — combined with the image's `USER` directive it breaks exec in
-  some Docker/containerd versions; the container already runs non-root with all capabilities
-  dropped on a read-only root filesystem.)
+  [ALL]`, shell-free healthcheck, `deploy.resources.limits` (cpus + memory),
+  a named volume mounted only at the database path, `JWT_SECRET` from `.env`.
+  (`security_opt: no-new-privileges` is spec-required and kept as a commented line:
+  on AppArmor-enforcing hosts Docker blocks exec of *any* image binary under it —
+  verified with the stock `alpine` image too — so it is a one-line toggle per host;
+  the hardening otherwise stands.)
 - `.env.example` documents every variable and shows how to generate a real secret with
   `openssl rand -hex 32`; the server refuses missing, short or placeholder `JWT_SECRET` values
   at startup.

@@ -250,6 +250,15 @@ impl HttpServer {
             None => return error_response(AppError::NotFound),
         };
 
+        // CORS: disabled by default. Only when the deployment explicitly lists
+        // origins in CORS_ALLOWED_ORIGINS do responses for those origins carry
+        // Access-Control-* headers; a preflight (OPTIONS) request is answered
+        // with 204 without ever reaching the routing table.
+        let cors = self.cors_policy_for(request);
+        if cors.preflight {
+            return self.cors_preflight_response(cors);
+        }
+
         // Static frontend: only safe methods, no rate limiting, no JSON body.
         if !path.starts_with("/api/") {
             if !matches!(method, MethodClass::Get) {
@@ -280,6 +289,7 @@ impl HttpServer {
             for (name, value) in security_headers(200, false) {
                 response = response.with_header(header(name, value));
             }
+            response = append_cors_headers(response, &cors);
             return response;
         }
 
@@ -353,12 +363,15 @@ impl HttpServer {
             body,
         };
         match self.route(&context) {
-            Ok(api) => api_response(&context, api),
+            Ok(api) => {
+                let response = api_response(&context, api);
+                append_cors_headers(response, &cors)
+            }
             Err(error) => {
                 if error.status() >= 500 {
                     log::warn!("{} {} -> 500 ({error})", context.method, context.path);
                 }
-                error_response(error)
+                append_cors_headers(error_response(error), &cors)
             }
         }
     }
@@ -615,6 +628,81 @@ fn client_address(remote: Option<&SocketAddr>, trusted_proxy: bool, headers: &[H
     remote
         .map(|addr| addr.ip().to_string())
         .unwrap_or_else(|| "unknown".to_string())
+}
+
+/// The effective CORS policy for one request: whether the request Origin is
+/// on the configured allowlist, and whether it is a preflight OPTIONS call.
+#[derive(Clone)]
+struct CorsPolicy {
+    allowed: bool,
+    origin: Option<String>,
+    preflight: bool,
+}
+
+impl HttpServer {
+    /// Computes the CORS policy for a request. Disabled unless
+    /// CORS_ALLOWED_ORIGINS names the request Origin exactly (never `*`):
+    /// a same-origin deployment leaves the list empty and no Access-Control
+    /// header is ever emitted.
+    fn cors_policy_for(&self, request: &Request) -> CorsPolicy {
+        let origin = request
+            .headers()
+            .iter()
+            .find(|header| {
+                let field: String = header.field.as_str().to_string();
+                field.eq_ignore_ascii_case("origin")
+            })
+            .map(|header| header.value.as_str().to_string());
+        let allowed = match origin {
+            Some(ref origin) => self
+                .config
+                .cors_allowed_origins
+                .iter()
+                .any(|allowed| allowed == origin),
+            None => false,
+        };
+        let preflight = allowed && matches!(request.method(), Method::Options);
+        CorsPolicy {
+            allowed,
+            origin,
+            preflight,
+        }
+    }
+
+    /// Answers a preflight OPTIONS request with 204 and the CORS headers.
+    fn cors_preflight_response(&self, cors: CorsPolicy) -> Response<Cursor<Vec<u8>>> {
+        let mut response = Response::from_data(Vec::new()).with_status_code(204);
+        for (name, value) in security_headers(204, false) {
+            response = response.with_header(header(name, value));
+        }
+        response = append_cors_headers(response, &cors);
+        response
+    }
+}
+
+/// Appends the Access-Control-* headers for an allowed Origin. The value is
+/// echoed back verbatim (no wildcard), and Vary: Origin keeps shared caches
+/// from mixing responses for different origins.
+fn append_cors_headers(
+    response: Response<Cursor<Vec<u8>>>,
+    cors: &CorsPolicy,
+) -> Response<Cursor<Vec<u8>>> {
+    if !cors.allowed {
+        return response;
+    }
+    let origin = cors.origin.clone().unwrap_or_default();
+    let mut response = response.with_header(header("Access-Control-Allow-Origin", origin));
+    response = response.with_header(header("Vary", "Origin".to_string()));
+    response = response.with_header(header(
+        "Access-Control-Allow-Methods",
+        "GET, POST, PUT, DELETE, OPTIONS".to_string(),
+    ));
+    response = response.with_header(header(
+        "Access-Control-Allow-Headers",
+        "Content-Type, Authorization".to_string(),
+    ));
+    response = response.with_header(header("Access-Control-Max-Age", "600".to_string()));
+    response
 }
 
 fn install_signal_handlers(shutdown: Arc<AtomicBool>) {

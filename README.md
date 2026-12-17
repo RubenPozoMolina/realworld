@@ -9,7 +9,8 @@ vanilla-JS single-page application, served from the same process.
 
 - **One binary, one process.** The SPA (HTML/CSS/JS) is embedded into the Rust
   executable at compile time (`include_bytes!` with an exact allow-list
-  manifest); the release binary is ~4 MB and the Docker image is ~25 MB.
+  manifest); the release binary is ~4 MB and the Docker image is ~6.5 MB
+  (a `scratch` base — the musl binary is fully static).
 - **No web framework.** The HTTP layer is `tiny_http` with a hand-written
   route table; requests never panic — every error path returns a proper
   JSON error response.
@@ -64,11 +65,12 @@ default in `.env.example`) Docker assigns a free host port automatically, so
 the stack never collides with other services on 8000. Set `PORT` in `.env` to
 pin a specific host port. `scripts/smoke-test.sh` discovers the published port
 from the running container when no base URL is passed as an argument. The
-compose file runs the container as the
-non-root `conduit` user (uid/gid 10001, created explicitly with
-`addgroup`/`adduser`), drops all capabilities, mounts the root filesystem
-read-only, keeps the SQLite database on a named volume and defines a
-health check against `/api/health`.
+final image is `scratch` (the musl binary is fully static): the container runs
+as the non-root `conduit` user (uid/gid 10001, created explicitly with
+`addgroup`/`adduser` in the build stage), drops all capabilities, mounts the
+root filesystem read-only, keeps the SQLite database on a named volume, and
+defines a shell-free health check — the binary probes its own `/api/health`
+via `realworld --healthcheck`.
 
 **Seed accounts** (created only when `REALWORLD_SEED=true` and the database
 is empty — the default in `.env.example`):
@@ -223,7 +225,7 @@ release build, defaults (`RATE_LIMIT_PER_MINUTE=120` throttles anything above
 | Sequential throughput (curl, 1 connection) | ~60 req/s (rate-limit bound) |
 | 10k-article list p50 budget (integration test) | ≤250 ms, measured well under |
 | Release binary size | 4.0 MB |
-| Docker image size | ~25 MB |
+| Docker image size | ~6.5 MB (`scratch` base, static musl binary) |
 
 The list endpoints issue a constant number of queries per page regardless of
 dataset size (one join for articles+authors, one for tags, one for the
@@ -248,13 +250,22 @@ project was built to beat. Measured/verified differences:
 | Frontend | vanilla JS | none | vanilla ES modules, lazy per-route `import()`, no build step, no npm |
 | Embedded assets | no | no | yes (`include_bytes!` allow-list), gzip-once + ETag/304 |
 | Release binary | ~4 MB | ~1 MB (no HTTP) | **4.0 MB** with the full API + SPA |
-| Docker image | ~25 MB | none | ~25 MB, non-root numeric user, read-only rootfs, cap_drop ALL |
+| Docker image | ~25 MB | none | **~6.5 MB**, `scratch` base, non-root numeric user (explicit addgroup/adduser), read-only rootfs, cap_drop ALL, no-new-privileges (see host note below) |
 | List-endpoint latency | n/a | n/a | p50 10–12 ms, p99 15 ms on GET /api/articles (10k-article test in `tests/perf.rs`) |
 
 Why it is leaner where it counts: no framework/ORM/async runtime means less
 code paths to audit and smaller memory footprint (idle RSS ~3 MB in-container);
 one writer + WAL readers removes write contention; static assets are compressed
 once at start, never per request.
+
+> **Host note — `no-new-privileges`:** on some hosts (AppArmor-enforcing
+> kernels, e.g. 7.0.x) Docker blocks exec of *every* image binary when
+> `no-new-privileges` is set — reproduced even with the stock `alpine`
+> image, so it is a host/Docker restriction, not an image defect. If
+> `docker compose up` fails with `exec /app/realworld: operation not
+> permitted`, comment out the `security_opt` block in `docker-compose.yml`;
+> the container still runs as the explicit non-root user with all
+> capabilities dropped on a read-only root filesystem.
 
 ## License
 

@@ -58,9 +58,32 @@ impl Drop for TestServer {
 }
 
 impl TestServer {
-    /// Starts the server on a random port with a fresh database, seeded.
+    /// Starts the server on a random port with a fresh, seeded database.
     pub fn start() -> Self {
+        let mut config = realworld::config::Config::for_tests();
+        config.seed = true;
+        Self::with_config(config)
+    }
+
+    /// Starts the server with a caller-provided configuration (still on a
+    /// random port and a fresh database), for tests that need non-default
+    /// limits such as rate limiting or CORS.
+    pub fn with_config(mut config: realworld::config::Config) -> Self {
         init_logging();
+        // Unconditional test-harness defaults first, so a caller-provided
+        // config (small rate limits, CORS origins, ...) is respected.
+        if config.rate_limit_per_minute == 0 {
+            config.rate_limit_per_minute = 1_000_000;
+        }
+        if config.auth_rate_limit_per_minute == 0 {
+            config.auth_rate_limit_per_minute = 1_000_000;
+        }
+        if config.lockout_threshold == 0 {
+            config.lockout_threshold = 1_000_000;
+        }
+        if config.lockout_seconds == 0 {
+            config.lockout_seconds = 1;
+        }
         let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = probe.local_addr().unwrap().port();
         drop(probe);
@@ -69,16 +92,10 @@ impl TestServer {
             .join(format!("realworld-it-{}-{}.db", std::process::id(), port))
             .display()
             .to_string();
-        let mut config = realworld::config::Config::for_tests();
         config.database_path = database_path.clone();
         config.listen_addr = format!("127.0.0.1:{port}").parse().unwrap();
         config.worker_threads = 2;
         config.read_pool_size = 2;
-        config.rate_limit_per_minute = 1_000_000;
-        config.auth_rate_limit_per_minute = 1_000_000;
-        config.lockout_threshold = 1_000_000;
-        config.lockout_seconds = 1;
-        config.seed = true;
         let database = Arc::new(
             Database::open_with_pool(&config.database_path, config.read_pool_size).unwrap(),
         );
@@ -115,6 +132,18 @@ impl TestServer {
         body: Option<&str>,
         token: Option<&str>,
     ) -> Response {
+        self.request_with_headers(method, path, body, token, &[])
+    }
+
+    /// Performs an HTTP/1.1 request with extra request headers (e.g. Origin).
+    pub fn request_with_headers(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&str>,
+        token: Option<&str>,
+        extra_headers: &[(&str, &str)],
+    ) -> Response {
         let mut stream = TcpStream::connect(&self.base_url["http://".len()..]).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(10)))
@@ -125,6 +154,9 @@ impl TestServer {
 
         let mut request =
             format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n");
+        for (name, value) in extra_headers {
+            request.push_str(&format!("{name}: {value}\r\n"));
+        }
         if let Some(token) = token {
             request.push_str(&format!("Authorization: Token {token}\r\n"));
         }

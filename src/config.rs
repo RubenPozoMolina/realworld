@@ -89,9 +89,25 @@ impl Config {
         }
     }
 
+    /// Minimal config for the `--healthcheck` CLI mode: only the listen
+    /// address matters (to derive the probe URL); nothing else is read.
+    fn healthcheck_defaults() -> Self {
+        let mut config = Self::test_defaults();
+        config.listen_addr = env_str("LISTEN_ADDR")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or_else(|| SocketAddr::from((IpAddr::from([0, 0, 0, 0]), 8080)));
+        config
+    }
+
     /// The actual environment reader, split out so tests can validate a
     /// candidate secret without mutating the process environment.
     fn from_env_inner() -> Result<Self, String> {
+        // The `--healthcheck` CLI mode (used by the container HEALTHCHECK,
+        // which must run without a shell) only needs to know where to probe;
+        // it does not require a valid JWT secret or any other config.
+        if std::env::args().any(|arg| arg == "--healthcheck") {
+            return Ok(Config::healthcheck_defaults());
+        }
         let jwt_secret = read_jwt_secret()?;
         Ok(Config {
             listen_addr: env_str("LISTEN_ADDR")
