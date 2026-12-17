@@ -95,10 +95,28 @@ export async function loginViaApi(email, password = PASSWORD) {
   return res.json();
 }
 
-/** Opens the page and waits for the SPA to render the home feed. */
+/**
+ * Opens the page and waits for the SPA to render the home feed. A 429 from
+ * the per-IP rate limiter renders an error view instead of the feed, so the
+ * wait is retried (with a reload) while that happens.
+ */
 export async function gotoHome(page) {
-  await page.goto(`${BASE}/#/`, { waitUntil: "networkidle" });
-  await page.waitForSelector(".article-preview, .empty-state, .error-messages", { timeout: 15000 });
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    await page.goto(`${BASE}/#/`, { waitUntil: "networkidle" });
+    try {
+      await page.waitForSelector(".article-preview, .empty-state", { timeout: 15000 });
+      return;
+    } catch (error) {
+      const body = (await page.locator("body").textContent().catch(() => "")).toLowerCase();
+      const rateLimited = /too many requests|failed to fetch|network error|rate limit/.test(body);
+      if (!rateLimited) throw error;
+      if (attempt === 7) {
+        console.error(`gotoHome: still rate limited after 8 attempts; body: ${body.slice(0, 200)}`);
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 7000));
+    }
+  }
 }
 
 /**

@@ -107,7 +107,43 @@ All settings are environment variables (see `src/config.rs`):
 cargo test                            # unit + integration (62 tests)
 node --test frontend-tests/*.test.mjs  # frontend logic (39 tests)
 ./scripts/audit-css.sh                  # CSS class coverage audit
-./scripts/smoke-test.sh http://127.0.0.1:8000   # API smoke test against a running server
+bash scripts/smoke-test.sh http://127.0.0.1:8000   # end-to-end smoke test
+```
+
+### End-to-end smoke test
+
+`scripts/smoke-test.sh` is a quick acceptance check of the **real running
+application** (bash + curl only; the headless-browser section additionally
+uses the system Chrome and playwright if available). It never starts or
+stops anything: it reads the published port and credentials from
+`.env.example` (the same file docker compose uses), waits for
+`/api/health` with a bounded retry loop, and then exercises every
+user-facing flow against the live server:
+
+- public pages and every referenced stylesheet/script/image (200, non-empty
+  body, suitable `Content-Type`; HTML must be served as `text/html`)
+- every CSS class used by the markup has a matching stylesheet rule, the
+  `[hidden] { display: none !important; }` rule exists, and the page is not
+  default browser markup (header/nav/footer present)
+- seeded data is visible through the API (real data source, not a stub)
+- registration, login with the documented seed credentials, wrong password
+  rejected, anonymous access to protected endpoints rejected with 401
+- the full authenticated flow: profile update, article create/list/update,
+  comment create/delete, favourite/un favourite, follow/unfollow, feed,
+  422 validation, 413 oversized body, article deletion
+- interactive controls: when a headless browser is available
+  (`frontend-tests/smoke-browser.mjs` with playwright), it really clicks the
+  register form, tag filters, the editor publish flow, the delete dialog
+  (Escape closes it) and the mobile navigation toggle; otherwise the
+  script-driven controls are checked structurally
+
+It prints one line per step and exits non-zero on the first failure. The
+per-IP rate limiter is part of the product's security posture, so transient
+429s are retried and only reported as SKIP if they persist.
+
+```bash
+docker compose up -d --build     # or let CI start the stack
+bash scripts/smoke-test.sh       # exits 0 when everything passes
 ```
 
 ### Server-side tests
@@ -141,11 +177,13 @@ npm install --no-save playwright   # into frontend-tests/, uses the system Chrom
 ```
 
 The suite launches the system browser (`google-chrome` or `chromium`); no
-browser download is required. It expects a server **with relaxed rate
-limits**, because registering the many throw-away accounts one test makes
-would otherwise trip the production auth limiter. A dedicated instance is
-provided by `docker-compose.e2e.yml` (port 8100, rate limits raised, SQLite
-database bind-mounted to `./e2e-data/`):
+browser download is required. The suite paces every API request it makes
+through a client-side mirror of the server's per-IP token bucket (see the
+`pace` object in `e2e-behaviour.test.mjs`), so it runs green against the
+production rate limits on the default stack (port 8000) without tripping
+429s. If you prefer extra headroom, a dedicated instance with relaxed rate
+limits is provided by `docker-compose.e2e.yml` (port 8100, rate limits
+raised, SQLite database bind-mounted to `./e2e-data/`):
 
 ```bash
 docker compose -p realworld-e2e -f docker-compose.yml -f docker-compose.e2e.yml up -d --build

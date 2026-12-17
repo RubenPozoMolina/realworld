@@ -676,7 +676,11 @@ fn security_headers(status: u16, authenticated: bool) -> Vec<(&'static str, Stri
         ("Referrer-Policy", "no-referrer".to_string()),
         (
             "Permissions-Policy",
-            "geolocation=(), microphone=(), camera=(), payment=(), usb=(), interest-cohort=()".to_string(),
+            // NOTE: no "interest-cohort=()" entry here — browsers reject the
+            // Permissions-Policy header entirely when it names an
+            // unrecognised feature (Chrome warns and drops the whole
+            // header). Only list features that are still standardised.
+            "geolocation=(), microphone=(), camera=(), payment=(), usb=()".to_string(),
         ),
         ("Cross-Origin-Opener-Policy", "same-origin".to_string()),
         ("Cross-Origin-Resource-Policy", "same-origin".to_string()),
