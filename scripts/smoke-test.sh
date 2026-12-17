@@ -45,7 +45,32 @@ set -a
 . ./.env.example
 set +a
 
-BASE_URL="${1:-http://127.0.0.1:${PORT:-8000}}"
+# Resolve the base URL: explicit argument wins; otherwise, if a compose stack
+# is running, discover the port it actually published (the compose file lets
+# Docker assign a free host port when PORT is empty, precisely so the stack
+# never collides with another service on 8000); otherwise fall back to
+# ${PORT:-8000} from the environment file.
+if [ -n "${1:-}" ]; then
+  BASE_URL="$1"
+else
+  BASE_URL=""
+  if command -v docker >/dev/null 2>&1; then
+    # Prefer the verification project the harness uses, then any conduit
+    # container; take the first published host port mapped to the app port.
+    for project in generated-app-verification realworld; do
+      cid="$(docker ps -q --filter "label=com.docker.compose.project=$project" 2>/dev/null | head -n 1 || true)"
+      if [ -n "$cid" ]; then
+        # Container listens on 8000; docker port prints e.g. 0.0.0.0:49153->8000/tcp
+        port="$(docker port "$cid" 8000/tcp 2>/dev/null | head -n 1 | grep -oE '[0-9]+$' || true)"
+        if [ -n "$port" ]; then
+          BASE_URL="http://127.0.0.1:$port"
+          break
+        fi
+      fi
+    done
+  fi
+  [ -n "$BASE_URL" ] || BASE_URL="http://127.0.0.1:${PORT:-8000}"
+fi
 SEED_EMAIL="${SEED_EMAIL:-maria@example.com}"
 SEED_PASSWORD="${SEED_PASSWORD:-password123}"
 
@@ -470,8 +495,10 @@ if [ -n "$SEED_TOKEN" ]; then
   auth_status "follow seed author" POST /api/profiles/john/follow '' "$SEED_TOKEN" 200
 
   # The feed lists articles from FOLLOWED users; while the follow above is
-  # active, john's seeded article must appear in the feed.
-  FEED="$(request_body GET /api/articles/feed '' "$SEED_TOKEN")"
+  # active, john's seeded article must appear in the feed. The feed call is a
+  # general-bucket request, but the auth calls right before it may have
+  # exhausted the per-IP limiter, so retry through request_body_retry.
+  FEED="$(request_body_retry GET /api/articles/feed '' "$SEED_TOKEN")"
   if [ "$FEED" = "$RATE_LIMITED_SENTINEL" ]; then
     skip "GET /api/articles/feed lists followed users' articles"
   else

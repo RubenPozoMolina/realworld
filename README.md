@@ -56,10 +56,15 @@ scripts/            smoke-test.sh, benchmark.sh, api-spec-test.sh
 ```bash
 cp .env.example .env      # review JWT_SECRET (generate with: openssl rand -hex 32)
 docker compose up -d
-open http://localhost:8000
+docker compose port conduit 8000/tcp   # prints 0.0.0.0:<port> -> 8000/tcp; open http://localhost:<port>
 ```
 
-The compose file publishes `${PORT:-8000}`, runs the container as the
+The compose file publishes `${PORT:-}:8000`: with `PORT` empty (the shipped
+default in `.env.example`) Docker assigns a free host port automatically, so
+the stack never collides with other services on 8000. Set `PORT` in `.env` to
+pin a specific host port. `scripts/smoke-test.sh` discovers the published port
+from the running container when no base URL is passed as an argument. The
+compose file runs the container as the
 non-root `conduit` user (uid/gid 10001, created explicitly with
 `addgroup`/`adduser`), drops all capabilities, mounts the root filesystem
 read-only, keeps the SQLite database on a named volume and defines a
@@ -107,7 +112,7 @@ All settings are environment variables (see `src/config.rs`):
 cargo test                            # unit + integration (62 tests)
 node --test frontend-tests/*.test.mjs  # frontend logic (39 tests)
 ./scripts/audit-css.sh                  # CSS class coverage audit
-bash scripts/smoke-test.sh http://127.0.0.1:8000   # end-to-end smoke test
+bash scripts/smoke-test.sh                          # end-to-end smoke test (auto-discovers the port)
 ```
 
 ### End-to-end smoke test
@@ -151,7 +156,7 @@ bash scripts/smoke-test.sh       # exits 0 when everything passes
 ```bash
 cargo test --test security              # injection, XSS, path traversal, token handling
 cargo test --release --test perf        # 10k-article latency budgets
-./scripts/benchmark.sh http://127.0.0.1:8000 300  # read-latency benchmark
+./scripts/benchmark.sh http://127.0.0.1:8000 300  # read-latency benchmark (use the published port; see above)
 ./scripts/api-spec-test.sh              # runs newman if installed
 ```
 
@@ -180,7 +185,7 @@ The suite launches the system browser (`google-chrome` or `chromium`); no
 browser download is required. The suite paces every API request it makes
 through a client-side mirror of the server's per-IP token bucket (see the
 `pace` object in `e2e-behaviour.test.mjs`), so it runs green against the
-production rate limits on the default stack (port 8000) without tripping
+production rate limits on the default stack without tripping
 429s. If you prefer extra headroom, a dedicated instance with relaxed rate
 limits is provided by `docker-compose.e2e.yml` (port 8100, rate limits
 raised, SQLite database bind-mounted to `./e2e-data/`):

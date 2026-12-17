@@ -15,7 +15,10 @@ services:
       REALWORLD_SEED: ${REALWORLD_SEED:-true}
       RUST_LOG: ${RUST_LOG:-info}
     ports:
-      - "${PORT:-8000}:8000"
+      # ${PORT:-}: with PORT unset/empty in .env the left side is empty, so
+      # Docker assigns a free host port automatically (no collisions with
+      # other services). Set PORT in .env to pin a specific host port.
+      - "${PORT:-}:8000"
     volumes:
       - conduit-data:/app/data
     read_only: true
