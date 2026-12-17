@@ -188,7 +188,8 @@ for anonymous visitors and rejection of tampered tokens.
 Prerequisites:
 
 ```bash
-npm install --no-save playwright   # into frontend-tests/, uses the system Chrome
+cd frontend-tests && npm install --no-save playwright   # uses the system Chrome
+cd ..
 ```
 
 The suite launches the system browser (`google-chrome` or `chromium`); no
