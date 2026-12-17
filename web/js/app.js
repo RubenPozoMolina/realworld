@@ -124,15 +124,38 @@ export function toast(message, isError = false) {
 }
 
 let lastRoute = null;
+/**
+ * Monotonically increasing generation counter for route renders. A page
+ * module's render() is async: it awaits dynamic import() and API fetches
+ * before mounting into #app. When two renders overlap (e.g. the session
+ * change that follows a settings save re-renders the old route while the
+ * page itself navigates to the new profile), the stale render must not
+ * clobber the newer one. Every render captures the current generation and
+ * only mounts when it is still current.
+ */
+let renderGeneration = 0;
 
-/** Renders the current route (if any) into #app. */
+/**
+ * Renders the current route (if any) into #app. Returns a promise that
+ * resolves once the page module has finished rendering (or failed), so
+ * callers can sequence navigation after it.
+ */
 function renderCurrentRoute() {
-  if (!lastRoute) return;
+  if (!lastRoute) return Promise.resolve();
+  const generation = ++renderGeneration;
+  const route = lastRoute;
+  return renderRouteIntoApp(route, generation);
+}
+
+function renderRouteIntoApp(route, generation) {
   const app = document.getElementById("app");
   app.textContent = "";
-  lastRoute
+  return route
     .load()
-    .then((module) => module.render(app, lastRoute.params))
+    .then((module) => {
+      if (generation !== renderGeneration) return; // a newer render superseded this one
+      return module.render(app, route.params);
+    })
     .catch((error) => {
       console.error(error);
       toast("Failed to load page.", true);
@@ -155,17 +178,9 @@ function onRouteChange(route) {
   }
   lastRoute = route;
   renderNavbar();
-  const app = document.getElementById("app");
-  app.textContent = "";
   document.title = TITLES[route.name] || "Conduit";
   window.scrollTo({ top: 0 });
-  route
-    .load()
-    .then((module) => module.render(app, route.params))
-    .catch((error) => {
-      console.error(error);
-      toast("Failed to load page.", true);
-    });
+  renderRouteIntoApp(route, ++renderGeneration);
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -182,6 +197,12 @@ window.addEventListener("DOMContentLoaded", () => {
       location.hash = "#/login";
       return;
     }
+    // The settings page navigates to the new profile immediately after saving
+    // (it dispatches this event via Session.save, then sets location.hash).
+    // Re-rendering the stale settings route here would race with that
+    // navigation; the generation guard in renderCurrentRoute() makes the
+    // stale render harmless, but skipping it avoids a wasted render.
+    if (lastRoute && lastRoute.name === "settings") return;
     renderCurrentRoute();
   });
 });

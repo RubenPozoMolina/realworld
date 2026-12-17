@@ -111,10 +111,10 @@ All settings are environment variables (see `src/config.rs`):
 ### Quick start
 
 ```bash
-cargo test                            # unit + integration (62 tests)
-node --test frontend-tests/*.test.mjs  # frontend logic (39 tests)
-./scripts/audit-css.sh                  # CSS class coverage audit
-bash scripts/smoke-test.sh                          # end-to-end smoke test (auto-discovers the port)
+cargo test                              # unit + integration (69 tests)
+node --test frontend-tests/*.test.mjs    # frontend logic (65 tests)
+./scripts/audit-css.sh                    # CSS class coverage audit
+bash scripts/smoke-test.sh                  # end-to-end smoke test (auto-discovers the port)
 ```
 
 ### End-to-end smoke test
@@ -169,8 +169,8 @@ repository's own integration tests cover the same endpoints.
 
 ### Browser end-to-end tests (headless Chrome)
 
-`frontend-tests/e2e-behaviour.test.mjs` drives the real UI in a headless
-browser and asserts the *visible result* of every interactive control:
+`frontend-tests/e2e-behaviour.test.mjs` (26 tests) drives the real UI in a
+headless browser and asserts the *visible result* of every interactive control:
 navbar/footer navigation, feed tabs, the tag filter, pagination, favourite
 and follow buttons, commenting, article deletion (including the dialog's
 Cancel / close-icon / Escape / backdrop behaviour and its no-stacking

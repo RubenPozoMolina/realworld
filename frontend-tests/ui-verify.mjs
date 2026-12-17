@@ -28,16 +28,27 @@ async function newPage(opts = {}) {
 }
 
 const login = async (page) => {
-  await page.evaluate(async () => {
-    const res = await fetch("/api/users/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user: { email: "maria@example.com", password: "password123" } }),
+  // The per-IP auth bucket (RATE_LIMIT_AUTH_PER_MINUTE, default 10) can
+  // answer 429 when this script runs right after other suites; retry with
+  // backoff so a deliberate rate limit never masquerades as a UI failure.
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const status = await page.evaluate(async () => {
+      const res = await fetch("/api/users/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: { email: "maria@example.com", password: "password123" } }),
+      });
+      if (!res.ok) return res.status;
+      const data = await res.json();
+      localStorage.setItem("conduit-token", data.user.token);
+      localStorage.setItem("conduit-user", JSON.stringify(data.user));
+      return 200;
     });
-    const data = await res.json();
-    localStorage.setItem("conduit-token", data.user.token);
-    localStorage.setItem("conduit-user", JSON.stringify(data.user));
-  });
+    if (status === 200) return;
+    if (status !== 429) throw new Error(`login failed with status ${status}`);
+    await new Promise((resolve) => setTimeout(resolve, 7000));
+  }
+  throw new Error("login rate limited after 12 attempts");
 };
 
 // --- 1. Home renders with seeded content ---
