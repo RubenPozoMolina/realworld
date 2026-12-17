@@ -57,7 +57,7 @@ scripts/            smoke-test.sh, benchmark.sh, api-spec-test.sh
 ```bash
 cp .env.example .env      # review JWT_SECRET (generate with: openssl rand -hex 32)
 docker compose up -d
-docker compose port conduit 8000/tcp   # prints 0.0.0.0:<port> -> 8000/tcp; open http://localhost:<port>
+docker compose port conduit 8000       # prints 0.0.0.0:<port>; open http://localhost:<port>
 ```
 
 The compose file publishes `${PORT:-}:8000`: with `PORT` empty (the shipped
