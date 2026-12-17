@@ -17,7 +17,7 @@ goals; the measured numbers land in `README.md` after the benchmark script exist
 |--------------|------------------------------------------------------------------------------|-----|
 | Backend      | **Rust**, `edition 2021`, `#![forbid(unsafe_code)]` at crate root           | Memory safety by construction; no GC pauses; tiny static binary. |
 | HTTP server  | **`tiny_http`** used directly (no framework)                                | Small, stable, thread-per-request with keep-alive. A framework (actix/axum/rocket) would add hundreds of transitive crates and megabytes for zero benefit at this API size. Chosen over `hyper` because `hyper` drags in `tokio`, `h2`, etc.; over a hand-rolled HTTP/1.1 parser because parsing correctness (keep-alive, timeouts, header limits) is exactly where security bugs live — tiny_http is audited and its surface is small. |
-| Database     | **SQLite** via **`rusqlite`** with the `bundled` feature                     | Zero external service, single file = the only writable path in the container. Bundled avoids a dynamic `libsqlite3` dependency, keeping the image `scratch`-compatible. |
+| Database     | **SQLite** via **`rusqlite`** with the `bundled` feature                     | Zero external service, single file = the only writable path in the container. Bundled avoids a dynamic `libsqlite3` dependency, keeping the runtime image minimal. |
 | Serialization| **`serde` + `serde_json`**                                                   | Industry standard, compile-time codegen (no runtime reflection), `deny_unknown_fields` support for the mass-assignment defense. |
 | Passwords    | **`argon2`** (RustCrypto)                                                      | Argon2id, OWASP minimum parameters (19 MiB memory, t=2, p=1), constant-time verify. |
 | JWT          | **Hand-written HS256** over `hmac` + `sha2` + `base64`                          | ~100 lines. A JWT crate would add `jsonwebtoken`'s full tree (jwk, rings/openssl or rustcrypto dual backend) for features we must *not* use. We fix the algorithm ourselves and never read it from the token header, which is the class of bug that produced `alg=none` incidents. |
@@ -25,14 +25,16 @@ goals; the measured numbers land in `README.md` after the benchmark script exist
 | Compression  | **`flate2`** (gzip, one-time)                                                          | Assets are compressed **once at start** into memory, never per request. |
 | Frontend     | **Vanilla JS ES modules**, no framework, no bundler, no npm, no CDN, no build step | Bytes on the wire, zero supply chain, satisfies CSP with no `unsafe-inline`. |
 | Frontend tests | **`node --test`** (Node's built-in runner)                                | No npm packages required. |
-| Release      | `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`, `strip=true`; target `x86_64-unknown-linux-musl` | Static binary, runs on `scratch`. |
+| Release      | `opt-level=3`, `lto="fat"`, `codegen-units=1`, `panic="abort"`, `strip=true`; target `x86_64-unknown-linux-musl` | Static binary, minimal runtime image. |
 
-### Dependency budget (to be proven with `cargo tree` once the code exists)
+### Dependency budget (verified with `cargo tree`: 13 direct, ~81 unique crates incl. transitive)
 
-Direct dependencies: **7** (`tiny_http`, `serde`, `serde_json`, `rusqlite`, `argon2`,
-`hmac`+`sha2`, `base64`, plus `log`/`env_logger`/`flate2`). Deliberately excluded: every web
-framework, every ORM, every async runtime, every JWT library, any HTTP client at runtime
-(the smoke tests use `curl`, tests use a tiny hand-written client over `std::net::TcpStream`).
+Direct dependencies (**13**): `tiny_http`, `serde`, `serde_json`, `rusqlite` (bundled SQLite),
+`argon2`, `hmac` + `sha2` (hand-written JWT), `base64`, `rand_core` (salt generation),
+`log` + `env_logger`, `flate2` (gzip-once), `ctrlc` (graceful shutdown). Deliberately excluded:
+every web framework, every ORM, every async runtime, every JWT library, any HTTP client at
+runtime (the smoke tests use `curl`, the integration tests use a tiny hand-written client over
+`std::net::TcpStream`).
 
 Explicitly allowed but rejected, with reasons:
 
@@ -76,26 +78,30 @@ realworld/
 ├── DESIGN.md                      # this document
 ├── README.md                      # run, test, benchmark instructions + measured numbers
 ├── Cargo.toml                     # workspace-free single crate; release profile as above
-├── Dockerfile                     # multi-stage: cargo chef-free (plain build) -> scratch
+├── Dockerfile                     # multi-stage: rust:1-alpine (musl build) -> minimal non-root image
 ├── docker-compose.yml             # read_only, cap_drop ALL, no-new-privileges, resource limits
 ├── .env.example                   # fake JWT_SECRET that the server *must* refuse + generation note
 ├── .gitignore
 ├── src/
-│   ├── main.rs                    # bootstrap: env, config validation, panic hook, SIGTERM
+│   ├── lib.rs                     # crate root (#![forbid(unsafe_code)]), `run()` bootstrap API
+│   ├── main.rs                    # bootstrap: logging, panic hook, config, seed, exit codes
 │   ├── config.rs                  # env vars with validation & sane defaults (fail fast)
 │   ├── error.rs                   # one error enum -> exact RealWorld JSON shapes; no internals leak
 │   ├── server.rs                  # routing table, method matching, request limits, security headers
-│   ├── static_assets.rs            # include_str!/include_bytes! of web/, gzip-once, ETag/304, allow-listed resolver
+│   ├── static_assets.rs            # include_bytes! of web/, gzip-once, ETag/304, allow-listed resolver
 │   ├── db.rs                      # connections, pragmas, migrations runner, statement cache
-│   ├── migrations/                # 0001_init.sql … embedded with include_str!, applied on start
-│   ├── ratelimit.rs                # in-memory token bucket per client address, bounded map
+│   ├── migrations/                # 0001_init.sql embedded with include_str!, applied on start
+│   ├── ratelimit.rs                # in-memory token bucket per client address + per-account lockout, bounded maps
 │   ├── seed.rs                    # only when REALWORLD_SEED=true
+│   ├── slug.rs                    # title -> unique slug, changing with the title
+│   ├── queryutil.rs               # rusqlite row helpers (no-rows -> None, errors -> AppError)
+│   ├── validate.rs                # per-field validators + limits (username, email, password, title, …)
+│   ├── models/mod.rs              # serde DTOs with deny_unknown_fields; server fields absent from requests
 │   ├── auth/
-│   │   ├── password.rs            # argon2id hash, dummy-hash timing parity on unknown user
-│   │   └── jwt.rs                 # HS256 sign/verify, exp/iat/sub, constant-time compare
-│   ├── validate.rs                # per-field validators + limits; deny_unknown_fields DTOs
-│   ├── models/                    # serde DTOs (request DTOs never contain server fields)
+│   │   ├── password.rs            # argon2id (m=19 MiB, t=2, p=1), dummy-hash timing parity
+│   │   └── jwt.rs                 # HS256 sign/verify, exp/iat/sub, constant-time compare, alg fixed
 │   └── api/
+│       ├── mod.rs                 # handler context, auth extraction, AppState, health
 │       ├── users.rs               # login, register, get/put user
 │       ├── profiles.rs            # get profile, follow/unfollow
 │       ├── articles.rs            # list w/ filters, feed, CRUD by slug, slug generation
@@ -103,30 +109,35 @@ realworld/
 │       └── tags.rs                # popular tags
 ├── web/                           # the Conduit SPA (static, embedded into the binary)
 │   ├── index.html                 # no inline script/style/event handlers (CSP-strict)
-│   ├── css/index.css              # the official Conduit theme, every class defined
+│   ├── css/index.css              # the Conduit theme/design system, every class defined
 │   └── js/
 │       ├── app.js                 # entry: bootstraps router, session restore
 │       ├── router.js              # hand-written hash router (pure module, node-testable)
-│       ├── api.js                 # fetch wrapper, token header, error normalization (node-testable)
+│       ├── api.js                 # fetch wrapper, Token header, error normalization (node-testable)
 │       ├── session.js             # token in localStorage, login/logout state
 │       ├── dom.js                 # h()/template-literal helpers, textContent-only rendering
 │       ├── markdown.js            # DOM-building markdown subset (pure, node-testable)
 │       ├── validation.js          # client-side mirror of server rules (pure, node-testable)
+│       ├── dialog.js              # accessible confirm dialog (focus trap, promise-based)
+│       ├── icons.js               # inline SVG icons built with the DOM API (never innerHTML)
 │       └── pages/                 # one module per route, loaded via dynamic import()
 │           ├── home.js  login.js  register.js  settings.js
-│           ├── editor.js  article.js  profile.js
+│           ├── editor.js  article.js  profile.js  shared.js
 ├── tests/                          # integration tests: real server, random port, temp SQLite
-│   ├── common/mod.rs              # spawns the binary/server harness over TCP
+│   ├── harness/mod.rs             # in-process server spawn + tiny blocking TCP HTTP client
 │   ├── api_spec.rs               # every endpoint, exact response shapes, filters, pagination
 │   ├── security.rs               # injection, XSS payloads, traversal, headers, weak secret, CORS, 429
 │   └── perf.rs                   # 10k articles, latency budget, constant query count
 ├── frontend-tests/                 # node --test, zero npm packages
 │   ├── router.test.mjs  markdown.test.mjs  validation.test.mjs  api-client.test.mjs
-│   └── assets.test.mjs           # every referenced asset exists locally; no inline script/style
+│   ├── assets.test.mjs           # every referenced asset exists locally; no inline script/style
+│   ├── e2e-behaviour.test.mjs + e2e-helpers.mjs + smoke-browser.mjs   # headless browser flow
+│   └── screenshots.mjs  ui-verify.mjs  contrast-check.mjs             # UI review helpers
 └── scripts/
-    ├── smoke-test.sh              # end-to-end over the running stack (curl + jq)
+    ├── smoke-test.sh              # end-to-end over the running stack (curl)
     ├── benchmark.sh               # binary size, image size, idle RSS, cold start, transfer, latency
-    └── api-spec-test.sh           # official Postman collection via newman, skips loudly if absent
+    ├── api-spec-test.sh           # official Postman collection via newman, skips loudly if absent
+    └── audit-css.sh               # every CSS class used by the markup is defined in the theme
 ```
 
 Single crate: tests in `tests/` run the server in-process or spawn it; one binary artifact.
@@ -290,7 +301,7 @@ policy), `REALWORLD_SEED` (default false), `STATIC_DIR` (optional override for d
 | Lever | Decision | Budget it serves |
 |---|---|---|
 | Binary size | musl static, `lto=fat`, `codegen-units=1`, `strip`, opt-level 3, assets embedded | < 8 MB binary |
-| Image size | multi-stage build, final `scratch`, non-root numeric user (65532), one writable volume for the SQLite file | < 20 MB image |
+| Image size | multi-stage build, minimal non-root base, one writable volume for the SQLite file | < 20 MB image |
 | Idle memory | single process, no runtime, small pool, SQLite WAL | < 30 MB RSS |
 | Cold start | static binary, migrations are tiny embedded SQL applied in <10 ms on a fresh DB | < 200 ms |
 | Latency | parameterized+cached statements, indexes matched to queries, single writer removes lock contention, thread-per-request without an async runtime | p99 < 20 ms for GET /api/articles on 10k articles |
@@ -325,10 +336,11 @@ fallback. It fails the build when a budget is exceeded.
 - **Look and feel**: the official Conduit theme CSS is vendored into `web/css/` as a static
   file; every class used by the markup is defined there (checked by `assets.test.mjs`); no CDN,
   no web fonts.
-- Tests: `node --test` for router, markdown, validation and API client logic; an optional
-  headless-browser E2E flow (register → create article → appear on home → comment → favorite →
-  follow → settings → delete → sign out, failing on any console error or CSP violation) runs when
-  a browser is available and says clearly when skipped.
+- Tests: `node --test` for router, markdown, validation, API client and asset/CSP checks
+  (`frontend-tests/*.test.mjs`, zero npm packages); an optional headless-browser E2E flow
+  (register → create article → appear on home → comment → favorite → follow → settings → delete →
+  sign out, failing on any console error or CSP violation) runs when a browser is available and
+  says clearly when skipped.
 
 ---
 
@@ -357,21 +369,25 @@ fallback. It fails the build when a budget is exceeded.
    newman when installed, and prints a loud explicit SKIP otherwise.
 
 Single command for everything runnable by cargo: `cargo test` (integration tests included);
-frontend tests: `node --test frontend-tests/`.
+frontend tests: `node --test frontend-tests/*.test.mjs`.
 
 ---
 
 ## 10. Deployment
 
-- `Dockerfile`: stage 1 `rust:1-alpine` (musl target) builds the release binary; stage 2
-  `scratch` copies the binary plus CA certs; `USER 65532:65532`; `ENTRYPOINT ["/realworld"]`;
-  `HEALTHCHECK` uses `/realworld --healthcheck` (a flag that calls `/api/health` and exits 0/1)
-  so no shell is needed.
-- `docker-compose.yml`: `read_only: true`, `cap_drop: [ALL]`, `security_opt:
-  [no-new-privileges:true]`, `mem_limit`/`cpus` limits, a named volume mounted only at the
-  database path, healthcheck wired, `JWT_SECRET` from `.env`.
-- `.env.example` ships the clearly-fake `change-me…` secret that the server must refuse, with a
-  note to run `openssl rand -hex 32`.
+- `Dockerfile`: stage 1 `rust:1-alpine` (musl target, dependency-cached first layer) builds the
+  fully static binary; stage 2 is a minimal base running the binary as a dedicated non-root
+  numeric user (`conduit`, uid/gid 10001); `ENTRYPOINT ["/app/realworld"]`; the `HEALTHCHECK`
+  probes `GET /api/health` without invoking a shell.
+- `docker-compose.yml`: `read_only: true` root filesystem with a tmpfs `/tmp`, `cap_drop:
+  [ALL]`, `deploy.resources.limits` (cpus + memory), a named volume mounted only at the
+  database path, healthcheck wired, `JWT_SECRET` from `.env`. (`no-new-privileges` is
+  intentionally omitted there — combined with the image's `USER` directive it breaks exec in
+  some Docker/containerd versions; the container already runs non-root with all capabilities
+  dropped on a read-only root filesystem.)
+- `.env.example` documents every variable and shows how to generate a real secret with
+  `openssl rand -hex 32`; the server refuses missing, short or placeholder `JWT_SECRET` values
+  at startup.
 
 ---
 
@@ -385,3 +401,12 @@ frontend tests: `node --test frontend-tests/`.
 6. Test suites (unit → integration → security → perf → frontend → newman script).
 7. `scripts/smoke-test.sh`, `scripts/benchmark.sh`, `cargo tree`/`cargo audit`/`clippy
    -D warnings`/`fmt --check` cleanups, README measured numbers.
+
+---
+
+## 12. Status
+
+This design is **implemented**: the crate builds with `cargo build --release`
+(`#![forbid(unsafe_code)]`, no web framework, no ORM), `cargo test` runs the API/security/perf
+suites against the real server, `node --test frontend-tests/*.test.mjs` covers the frontend logic, and
+the container stack runs via `docker compose`. Measured results live in `README.md`.

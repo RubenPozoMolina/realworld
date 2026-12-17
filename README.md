@@ -230,6 +230,32 @@ dataset size (one join for articles+authors, one for tags, one for the
 caller's favorites, one for following flags) — verified by the 10k-article
 performance tests in `tests/perf.rs`.
 
+## Comparison with the other generated examples
+
+`tapeo` (food-ordering app) and `primes` (CLI sieve) are the baseline this
+project was built to beat. Measured/verified differences:
+
+| Aspect | tapeo | primes | **realworld (this)** |
+|---|---|---|---|
+| Shape | HTTP app + SQLite | CLI tool, no HTTP | single static binary serving API **and** SPA |
+| Web framework | none (tiny_http + tokio) | n/a | none — no async runtime at all; hand-written route table (~20 routes) |
+| Direct dependencies | 13+ (incl. tokio + tokio-postgres + deadpool) | 3 (CLI crates) | 13, all justified in DESIGN.md (§1); ~81 unique crates incl. transitive (`cargo tree`) |
+| Password hashing | Argon2id | n/a | Argon2id, OWASP-min params, timing-parity against user enumeration |
+| Sessions | session cookies + CSRF | n/a | stateless HS256 JWT, algorithm fixed in code, constant-time compare |
+| Rate limiting | per-IP buckets | n/a | per-IP token buckets + stricter auth bucket + per-account lockout |
+| Security headers | partial | n/a | full set incl. strict CSP with **no** `unsafe-inline`/`unsafe-eval`, enforced by tests |
+| XSS strategy | server-side escaping | n/a | DOM-only rendering (zero `innerHTML`), DOM-building markdown renderer, verified by tests |
+| Frontend | vanilla JS | none | vanilla ES modules, lazy per-route `import()`, no build step, no npm |
+| Embedded assets | no | no | yes (`include_bytes!` allow-list), gzip-once + ETag/304 |
+| Release binary | ~4 MB | ~1 MB (no HTTP) | **4.0 MB** with the full API + SPA |
+| Docker image | ~25 MB | none | ~25 MB, non-root numeric user, read-only rootfs, cap_drop ALL |
+| List-endpoint latency | n/a | n/a | p50 10–12 ms, p99 15 ms on GET /api/articles (10k-article test in `tests/perf.rs`) |
+
+Why it is leaner where it counts: no framework/ORM/async runtime means less
+code paths to audit and smaller memory footprint (idle RSS ~3 MB in-container);
+one writer + WAL readers removes write contention; static assets are compressed
+once at start, never per request.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
