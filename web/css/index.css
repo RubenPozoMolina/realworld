@@ -10,10 +10,17 @@
   color-scheme: light dark;
 
   /* Brand */
-  --brand: #16a34a;
-  --brand-strong: #15803d;
+  /* --brand is the button/badge fill: dark enough that white labels on it
+     reach WCAG AA (5.0:1). --brand-strong is the text-bearing brand colour,
+     also AA-compliant on the page background and on --brand-soft. */
+  --brand: #15803d;
+  --brand-strong: #166534;
   --brand-soft: #dcfce7;
   --brand-ink: #052e16;
+  /* Text colour drawn on top of --brand-filled surfaces (buttons, badges,
+     toasts). Dark-on-light in BOTH schemes: the dark scheme uses a light
+     brand green, where white text would fail AA. */
+  --on-brand: #ffffff;
 
   /* Neutrals */
   --bg: #f6f7f9;
@@ -29,6 +36,8 @@
   --danger: #dc2626;
   --danger-strong: #b91c1c;
   --danger-soft: #fee2e2;
+  /* Text on danger-filled surfaces: white on #dc2626 reaches 4.83:1. */
+  --on-danger: #ffffff;
   --info: #2563eb;
   --info-soft: #dbeafe;
   --success: #16a34a;
@@ -73,9 +82,13 @@
 @media (prefers-color-scheme: dark) {
   :root {
     --brand: #4ade80;
-    --brand-strong: #22c55e;
+    --brand-strong: #4ade80;
+    /* White labels would fail AA on the light brand fill, so the dark scheme
+       uses dark ink on brand fills via --on-brand. */
     --brand-soft: #14321f;
     --brand-ink: #dcfce7;
+    /* Dark ink on the light brand green fill (white would fail AA). */
+    --on-brand: #052e16;
 
     --bg: #0e1116;
     --surface: #161b22;
@@ -87,8 +100,11 @@
     --text-faint: #8a949e;
 
     --danger: #f87171;
-    --danger-strong: #ef4444;
+    --danger-strong: #fca5a5;
     --danger-soft: #3a1517;
+    /* The dark scheme's danger fill is light, so its on-fill text is dark
+       ink (#12161a on #f87171 = 6.57:1). */
+    --on-danger: #12161a;
     --info: #60a5fa;
     --info-soft: #16233a;
     --success: #4ade80;
@@ -141,7 +157,7 @@ a:hover, a:focus { color: var(--brand); text-decoration: underline; text-underli
   top: 0;
   z-index: 300;
   background: var(--brand);
-  color: #fff;
+  color: var(--on-brand);
   padding: 0.5rem 1rem;
   border-radius: 0 0 var(--radius) 0;
 }
@@ -544,13 +560,13 @@ a.preview-link:hover h1, a.preview-link:hover h2 { color: var(--brand-strong); }
 
 .btn-primary {
   background: linear-gradient(180deg, var(--brand), var(--brand-strong));
-  color: #fff;
+  color: var(--on-brand);
   border-color: var(--brand-strong);
   box-shadow: var(--shadow-sm);
 }
 .btn-primary:hover:not(:disabled), .btn-primary:focus {
   background: linear-gradient(180deg, var(--brand-strong), var(--brand-ink, var(--brand-strong)));
-  color: #fff;
+  color: var(--on-brand);
   box-shadow: var(--shadow);
 }
 
@@ -559,21 +575,21 @@ a.preview-link:hover h1, a.preview-link:hover h2 { color: var(--brand-strong); }
   color: var(--info);
   border-color: transparent;
 }
-.btn-secondary:hover:not(:disabled) { background: var(--info); color: #fff; }
+.btn-secondary:hover:not(:disabled) { background: var(--info); color: var(--on-brand); }
 
 .btn-danger {
   background: var(--danger);
-  color: #fff;
+  color: var(--on-danger);
   border-color: var(--danger);
 }
-.btn-danger:hover:not(:disabled) { background: var(--danger-strong); border-color: var(--danger-strong); color: #fff; }
+.btn-danger:hover:not(:disabled) { background: var(--danger-strong); border-color: var(--danger-strong); color: var(--on-danger); }
 
 .btn-outline-danger {
   color: var(--danger);
   border-color: var(--danger);
   background: transparent;
 }
-.btn-outline-danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+.btn-outline-danger:hover:not(:disabled) { background: var(--danger); color: var(--on-danger); }
 
 .btn-outline-secondary {
   color: var(--text-muted);
@@ -702,7 +718,7 @@ textarea.form-control { min-height: 9rem; resize: vertical; }
   gap: var(--space-2);
   animation: toast-in 200ms ease;
 }
-.toast.toast-error { background: var(--danger); color: #fff; }
+.toast.toast-error { background: var(--danger); color: var(--on-danger); }
 
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(8px); }
@@ -734,7 +750,7 @@ textarea.form-control { min-height: 9rem; resize: vertical; }
 .pagination .page-link.active {
   background: var(--brand);
   border-color: var(--brand-strong);
-  color: #fff;
+  color: var(--on-brand);
   font-weight: 700;
 }
 
