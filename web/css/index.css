@@ -287,7 +287,11 @@ a:hover, a:focus { color: var(--brand); text-decoration: underline; text-underli
   max-width: 34rem;
 }
 
+.hero-copy { min-width: 0; }
+
 .hero-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.hero-ghost { border-color: var(--border-strong); }
+.hero-ghost:hover:not(:disabled) { border-color: var(--brand); color: var(--brand-strong); }
 
 .hero-art { display: flex; justify-content: center; }
 .hero-illustration { width: 100%; max-width: 26rem; height: auto; filter: drop-shadow(var(--shadow)); }
@@ -449,7 +453,16 @@ a.preview-link:hover h1, a.preview-link:hover h2 { color: var(--brand-strong); }
 .favorite-button .icon { margin-right: 0.3rem; }
 .favorite-button.is-favorited { color: var(--danger); border-color: var(--danger); }
 .favorite-button.is-favorited:hover { background: var(--danger-soft); }
+.follow-label { /* text hook for the follow button; variant styling is on .btn-* */ }
+.comment-delete { /* text hook; variant styling is on .btn-outline-danger */ }
 .pull-xs-right { margin-left: auto; }
+
+/* Horizontal rule inside the article post */
+.article-post hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: var(--space-5) 0;
+}
 
 /* ==========================================================================
    Tags / badges
@@ -474,6 +487,10 @@ a.preview-link:hover h1, a.preview-link:hover h2 { color: var(--brand-strong); }
   border-color: var(--brand);
   text-decoration: none;
 }
+
+/* tag-default is the semantic hook for feed tag pills (shared by the home
+   sidebar, article page and previews); styling lives on .tag-pill. */
+.tag-default { /* inherits .tag-pill styling; hook kept for tests/a11y */ }
 
 /* ==========================================================================
    Sidebar
