@@ -111,10 +111,18 @@ All settings are environment variables (see `src/config.rs`):
 ### Quick start
 
 ```bash
+./run-tests.sh        # everything, one command (starts its own temp server)
+./run-tests.sh quick  # same, minus the slow browser e2e suite
+```
+
+Or run the individual layers:
+
+```bash
 cargo test                              # unit + integration (69 tests)
-node --test frontend-tests/*.test.mjs    # frontend logic (65 tests)
-./scripts/audit-css.sh                    # CSS class coverage audit
-bash scripts/smoke-test.sh                  # end-to-end smoke test (auto-discovers the port)
+node --test frontend-tests/*.test.mjs    # frontend logic + browser e2e
+./scripts/audit-css.sh                   # CSS class coverage audit
+bash scripts/smoke-test.sh                # end-to-end smoke test (auto-discovers the port)
+node frontend-tests/contrast-scan.mjs   # WCAG AA contrast verification
 ```
 
 ### End-to-end smoke test

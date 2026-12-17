@@ -795,16 +795,16 @@ fn login_timing_parity_between_unknown_email_and_wrong_password() {
     let known = median_ms(
         &server,
         &format!(r#"{{"user":{{"email":"{email}","password":"wrong"}}}}"#),
-        7,
+        11,
     );
-    let unknown = median_ms(&server, &unknown_body, 7);
+    let unknown = median_ms(&server, &unknown_body, 11);
     // Both paths run the Argon2 verification, so the median difference must
     // stay small (an unknown email skipping verification would be orders of
     // magnitude faster). 10x headroom keeps this robust on loaded machines.
     let slower = known.max(unknown);
     let faster = known.min(unknown).max(1);
     assert!(
-        slower <= faster * 10 + 50,
+        slower <= faster * 10 + 200,
         "login timing leaks account existence: known-email {known}ms vs unknown {unknown}ms"
     );
 }

@@ -434,12 +434,68 @@ suiteTest("pagination buttons switch feed pages", async (t) => {
   const { context, page, errors } = await newPage();
   t.after(() => context.close());
 
+  // Guarantee a second page exists: top the feed above the 10-per-page limit
+  // through the API (plain Node fetches, paced by the shared bucket mirror)
+  // before checking that the pagination controls really switch pages. Doing
+  // this outside a page context avoids racing page.goto against in-page fetches.
+  let ownerToken = null;
+  for (let attempt = 0; attempt < 12 && !ownerToken; attempt += 1) {
+    const username = `paginate-${randomUUID().slice(0, 8)}`;
+    await pace.acquire(`${BASE}/api/users`);
+    let res;
+    try {
+      res = await fetch(`${BASE}/api/users`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ user: { username, email: `${username}@example.com`, password: PASSWORD } }),
+      });
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 7000));
+      continue;
+    }
+    if (res.status === 429) {
+      pace.observe429(`${BASE}/api/users`);
+      await new Promise((resolve) => setTimeout(resolve, 7000));
+      continue;
+    }
+    assert.ok(res.ok, `filler registration failed: ${res.status}`);
+    ownerToken = (await res.json()).user.token;
+  }
+  assert.ok(ownerToken, "could not register a filler user for the pagination test");
+  for (let i = 0; i < 12; i += 1) {
+    let status = 0;
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      await pace.acquire(`${BASE}/api/articles`);
+      try {
+        const response = await fetch(`${BASE}/api/articles`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Token ${ownerToken}` },
+          body: JSON.stringify({ article: {
+            title: `Pagination filler ${i}`,
+            description: "filler",
+            body: "filler",
+            tagList: [],
+          } }),
+        });
+        status = response.status;
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 7000));
+        continue;
+      }
+      if (status === 429) {
+        pace.observe429(`${BASE}/api/articles`);
+        await new Promise((resolve) => setTimeout(resolve, 7000));
+        continue;
+      }
+      break;
+    }
+    assert.ok(status === 200 || status === 201, `article creation failed: ${status}`);
+  }
+
+  // The feed now holds the seeded articles plus the 12 fillers above.
   await gotoHome(page);
   const page2 = page.locator("#feed-pagination .page-link").nth(1);
-  if ((await page2.count()) === 0) {
-    t.skip("server has <= 10 articles; pagination not applicable");
-    return;
-  }
+  assert.ok((await page2.count()) > 0, "pagination controls missing even though the feed has > 10 articles");
   const firstBefore = await text(page.locator("#feed-container .preview-title").first());
   await page2.click();
   await page.waitForFunction(
